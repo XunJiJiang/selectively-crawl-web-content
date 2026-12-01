@@ -28,6 +28,10 @@ JSON 使用 `stack/text/icon/image/button/input/textarea/select/checkbox/toggle/
 
 workbench HandlerContext 包含 invocation、instanceId、workspaceId/windowId、source/sourceTabId、event、readValue 和 signal。handler 定义可声明 reads，并在 watch 中返回释放函数。前端 handler 不可用时模板会显示不可用状态，不能自动打开页面或从别的标签借状态。
 
+工作台侧栏的 `focusedTabId` 表示所属插件在中心区当前聚焦的标签页。中心区为空或焦点属于其他页面时，该字段为 `null`。焦点变化会重新建立侧栏实例。`sourceTabId` 仍用于调用来源文档的 `ui:` 处理器。显式辅助侧栏也能读取 `focusedTabId`。通过工作台页面票据建立的插件 WebSocket 在上下文中提供 `workbenchPage`，可用其中的 `workspaceId` 和 `tabId` 匹配侧栏所指向的页面。
+
+`core:page.open(path, condition?)` 支持可选布尔条件。条件省略或为 `true` 时打开页面，为 `false` 时不产生打开页面的效果。
+
 常用内置调用有 `core:validate`、`core:value.read/write`、`core:config.bound.read/write` 和 `core:notification.show`。其余见 `declarative-ui.ts` 的 `pureNames/coreNames/effectNames`。配置写入沿用配对读取建立的基线。
 
 ## JSON 树

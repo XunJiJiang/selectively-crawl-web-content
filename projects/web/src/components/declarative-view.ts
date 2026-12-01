@@ -40,6 +40,7 @@ interface ViewState {
   compiled: CompiledUI;
   tooltipSize?: TooltipSize;
   sourceTabId: string | null;
+  focusedTabId?: string | null;
   sourceFrameEpoch: string | null;
   workspaceId: string;
 }
@@ -52,6 +53,7 @@ export class DeclarativeView extends LitElement {
   @property() accessor viewId = '';
   @property({ attribute: false }) accessor tabId: string | null = null;
   @property({ attribute: false }) accessor sourceTabId: string | null = null;
+  @property({ attribute: false }) accessor focusedTabId: string | null | undefined = undefined;
   @property({ type: Number }) accessor menuX = 0;
   @property({ type: Number }) accessor menuY = 0;
   @state() private accessor menuItems: ContextMenuItem[] = [];
@@ -167,7 +169,11 @@ export class DeclarativeView extends LitElement {
         this.surfaceAction({ kind: 'error' });
       }
     }
-    if (['pluginId', 'surface', 'viewId', 'tabId', 'sourceTabId'].some((key) => changed.has(key))) {
+    if (
+      ['pluginId', 'surface', 'viewId', 'tabId', 'sourceTabId', 'focusedTabId'].some((key) =>
+        changed.has(key),
+      )
+    ) {
       void this.open();
     }
   }
@@ -234,6 +240,7 @@ export class DeclarativeView extends LitElement {
         ...this.store.session(),
         tabId: this.tabId,
         sourceTabId: source ? this.sourceTabId : null,
+        focusedTabId: this.focusedTabId,
         sourceFrameEpoch: source?.epoch ?? null,
       });
       if (generation !== this.generation) {
@@ -371,7 +378,11 @@ export class DeclarativeView extends LitElement {
     }
   }
   private async receive(message: { method: string; renderRevision: number; payload: unknown }) {
-    if (!this.instance || message.renderRevision !== this.instance.renderRevision) {
+    if (
+      !this.instance ||
+      this.instance.focusedTabId !== this.focusedTabId ||
+      message.renderRevision !== this.instance.renderRevision
+    ) {
       return;
     }
     if (message.method === 'tree') {
@@ -437,13 +448,16 @@ export class DeclarativeView extends LitElement {
       return;
     }
     if (message.method === 'tree-event') {
+      const instance = this.instance;
       const data = message.payload as {
         bindingId: string;
         fields: FieldSnapshot;
         event: NormalizedUIEvent;
         tree: TreeWireEvent;
       };
-      this.treeEvents = this.treeEvents.catch(() => undefined).then(() => this.execute(data));
+      this.treeEvents = this.treeEvents.catch(() => undefined).then(() => {
+        if (this.instance === instance) return this.execute(data);
+      });
       return;
     }
     if (message.method === 'fields') {
@@ -857,7 +871,7 @@ export class DeclarativeView extends LitElement {
     tree?: TreeWireEvent;
   }) {
     const instance = this.instance;
-    if (!instance) {
+    if (!instance || instance.focusedTabId !== this.focusedTabId) {
       return;
     }
     const editSequences = Object.fromEntries(
@@ -880,7 +894,11 @@ export class DeclarativeView extends LitElement {
         eventId: crypto.randomUUID(),
         renderRevision: instance.renderRevision,
       });
-      while (response.status === 'frontend') {
+      while (
+        response.status === 'frontend' &&
+        this.instance === instance &&
+        instance.focusedTabId === this.focusedTabId
+      ) {
         this.send('result', { effects: response.effects, editSequences });
         await this.applyEffects(response.effects);
         try {
@@ -922,7 +940,7 @@ export class DeclarativeView extends LitElement {
           break;
         }
       }
-      if (this.instance !== instance) {
+      if (this.instance !== instance || instance.focusedTabId !== this.focusedTabId) {
         return;
       }
       this.send('result', {

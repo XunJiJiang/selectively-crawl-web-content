@@ -61,6 +61,7 @@ export function declarativeRouter() {
         lease: z.string().optional(),
         tabId: z.string().nullable().default(null),
         sourceTabId: z.string().nullable().default(null),
+        focusedTabId: z.string().min(1).nullable().optional(),
         sourceFrameEpoch: z.string().nullable().default(null),
       })
       .strict()
@@ -73,8 +74,14 @@ export function declarativeRouter() {
       body.lease ?? req.get('x-scwc-lease') ?? '',
     );
     await pluginCatalog.require(body.pluginId);
+    uiAssert(
+      body.focusedTabId === undefined ||
+        body.surface === 'mainSidebar' || body.surface === 'auxiliarySidebar',
+      'UI_STALE_INSTANCE',
+      '中心焦点仅用于侧栏',
+    );
     const tabs = workbench.workspace.get(body.workspaceId).snapshot.tabs;
-    for (const id of [body.tabId, body.sourceTabId]) {
+    for (const id of [body.tabId, body.sourceTabId, body.focusedTabId]) {
       if (id) {
         uiAssert(
           tabs.some((t) => t.id === id && t.kind === 'plugin' && t.pluginId === body.pluginId),

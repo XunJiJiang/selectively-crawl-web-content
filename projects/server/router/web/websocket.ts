@@ -109,6 +109,7 @@ export class PluginWebSocketRegistry {
     if (!site || !isSameDomain(request.headers.origin ?? request.headers.referer ?? '', site)) {
       return reject(socket, 400, 'Bad Request');
     }
+    let workbenchPage: SCWC.THostedPluginWebSocketContext['workbenchPage'];
     if (query?.get('ticket')) {
       try {
         const ticket = pageSessions.consume(
@@ -122,6 +123,9 @@ export class PluginWebSocketRegistry {
         ) {
           throw new Error('scope');
         }
+        if (ticket.page.workspaceId) {
+          workbenchPage = { workspaceId: ticket.page.workspaceId, tabId: ticket.page.tabId };
+        }
       } catch {
         return reject(socket, 401, 'Unauthorized');
       }
@@ -129,19 +133,25 @@ export class PluginWebSocketRegistry {
       return reject(socket, 401, 'Unauthorized');
     }
     this.server.handleUpgrade(request, socket, head, (client) => {
-      this.server.emit('connection', client, request, channel);
+      this.server.emit('connection', client, request, channel, workbenchPage);
     });
   }
 
   constructor() {
     this.server.on(
       'connection',
-      (socket: WebSocket, request: IncomingMessage, channel: RegisteredChannel) => {
+      (
+        socket: WebSocket,
+        request: IncomingMessage,
+        channel: RegisteredChannel,
+        workbenchPage: SCWC.THostedPluginWebSocketContext['workbenchPage'],
+      ) => {
         channel.clients.add(socket);
         const context: SCWC.THostedPluginWebSocketContext = {
           req: request,
           socket,
           channel: channel.path,
+          workbenchPage,
           query: queryOf(request) ?? new URLSearchParams(),
           clients: channel.clients,
           send: (data) => {

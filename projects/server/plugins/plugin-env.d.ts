@@ -172,6 +172,8 @@ namespace SCWC {
     handler: (data: unknown, context: THostedPluginRequestContext) => void | Promise<void>;
   };
   export type THostedPluginWebSocketContext = {
+    /** Workbench page identity from the authenticated page session, when available. */
+    workbenchPage?: { workspaceId: string; tabId: string };
     req: import('node:http').IncomingMessage;
     socket: import('ws').WebSocket;
     channel: string;

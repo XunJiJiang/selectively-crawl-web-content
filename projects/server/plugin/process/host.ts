@@ -567,6 +567,7 @@ async function dispatch(method: string, args: unknown, id: string): Promise<unkn
         const data = args as {
           index: number;
           connectionId: string;
+          workbenchPage?: ProcessSocketContext['workbenchPage'];
           request: PluginRequest;
           query: string;
         };
@@ -578,6 +579,7 @@ async function dispatch(method: string, args: unknown, id: string): Promise<unkn
           tasks: invocationStorage.getStore()?.tasks,
           signal: invocationStorage.getStore()?.signal,
           connectionId: data.connectionId,
+          workbenchPage: data.workbenchPage,
           request: data.request,
           channel: config.path,
           query: new URLSearchParams(data.query),

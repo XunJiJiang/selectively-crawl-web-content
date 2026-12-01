@@ -1,10 +1,13 @@
 import fs from 'node:fs';
+import { once } from 'node:events';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PluginProcessClient } from './client.ts';
 import { resolveProcessOptions } from './options.ts';
+import { sendResource } from './resource.ts';
 
 const pluginRoot = fileURLToPath(new URL('../../plugins/', import.meta.url));
 const pluginNames = fs
@@ -54,7 +57,6 @@ function setup(name: string) {
       ...process.env,
       NODE_OPTIONS: '',
       ASMR_STORAGE_PATH: path.join(root, 'asmr'),
-      ASMR_ADMIN_PASSWORD: 'temporary-test-password',
       IMAGE_STORAGE_PATH: path.join(root, 'images'),
       REDIS_USER: '',
       REDIS_PASSWORD: '',
@@ -113,14 +115,16 @@ describe('installed plugin migration to default v2', () => {
       ).toContain('Hello');
     }
     if (name === 'asmr') {
-      const login = apis?.find((api) => api.path === 'auth/login');
+      const list = apis?.find((api) => api.path === 'works/list');
+      expect(list).toBeDefined();
+      expect(apis?.some((api) => api.path.startsWith('auth/'))).toBe(false);
       expect(
-        await login?.handler(
-          { userId: 'admin', password: 'temporary-test-password' },
+        await list?.handler(
+          {},
           {
             req: {
               method: 'POST',
-              originalUrl: '/',
+              originalUrl: '/works/list',
               params: {},
               query: {},
               headers: {},
@@ -128,7 +132,7 @@ describe('installed plugin migration to default v2', () => {
             res: {} as import('express').Response,
           },
         ),
-      ).toMatchObject({ token: expect.any(String), user: { userId: 'admin' } });
+      ).toMatchObject({ total: 0, items: [] });
     }
     await c.client.stop(true);
     expect(c.client.info.status).toBe('stopped');
@@ -139,7 +143,7 @@ describe('installed plugin migration to default v2', () => {
   });
 
   it.skipIf(!pluginNames.includes('asmr'))(
-    'returns an authorized ASMR file descriptor and rejects invalid tickets',
+    'streams an authorized ASMR file from a hidden directory and rejects invalid tickets',
     async () => {
       // Installed plugins are optional; absent plugins must not break collection/types.
       const { serveMediaResource } = await import(
@@ -149,7 +153,7 @@ describe('installed plugin migration to default v2', () => {
         pathToFileURL(path.join(pluginRoot, 'asmr/src/utils/database/player-data.ts')).href
       );
       resetAsmrDatabase = () => PlayerDatabase.reset();
-      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'scwc-asmr-resource-'));
+      const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'scwc-asmr-resource-')));
       roots.push(root);
       const logger: SCWC.TLogger = {
         info: vi.fn(),
@@ -158,14 +162,18 @@ describe('installed plugin migration to default v2', () => {
         error: vi.fn(),
       };
       const player = PlayerDatabase.getInstance(path.join(root, 'player.sqlite'), logger);
-      const media = path.join(root, 'audio.mp3');
+      const directory = path.join(root, '.media');
+      fs.mkdirSync(directory);
+      const media = path.join(directory, 'audio.mp3');
       fs.writeFileSync(media, 'media-test');
-      const ticket = player.issueResourceTicket('test-user', media);
+      const ticket = player.issueResourceTicket(media, root);
       const request = { method: 'GET', url: '/', params: {}, query: { ticket }, headers: {} };
-      expect(serveMediaResource(player, request)).toMatchObject({
+      const resource = serveMediaResource(player, request);
+      expect(resource).toMatchObject({
         kind: 'file',
         path: media,
         contentType: 'audio/mpeg',
+        allowDotfiles: true,
         headers: { 'Content-Disposition': 'inline' },
       });
       expect(
@@ -174,6 +182,36 @@ describe('installed plugin migration to default v2', () => {
         kind: 'response',
         status: 404,
       });
+      if (resource.kind !== 'file') throw new Error('expected file descriptor');
+      const app = express();
+      app.get('/media', (req, res) => sendResource(resource, req, res));
+      app.get('/download', (req, res) =>
+        sendResource({ ...resource, downloadName: 'test.mp3' }, req, res),
+      );
+      app.get('/default', (req, res) =>
+        sendResource({ ...resource, allowDotfiles: undefined }, req, res),
+      );
+      const server = app.listen(0, '127.0.0.1');
+      try {
+        await once(server, 'listening');
+        const address = server.address();
+        if (!address || typeof address === 'string') throw new Error('expected TCP address');
+        const origin = 'http://127.0.0.1:' + address.port;
+        const range = await fetch(origin + '/media', { headers: { Range: 'bytes=0-4' } });
+        expect(range.status).toBe(206);
+        expect(await range.text()).toBe('media');
+        const download = await fetch(origin + '/download');
+        expect(download.headers.get('content-disposition')).toContain('test.mp3');
+        expect(await download.text()).toBe('media-test');
+        const denied = await fetch(origin + '/default');
+        expect(denied.status).toBe(404);
+        await denied.arrayBuffer();
+      } finally {
+        server.closeAllConnections();
+        await new Promise<void>((resolve, reject) =>
+          server.close((error) => (error ? reject(error) : resolve())),
+        );
+      }
     },
   );
 });

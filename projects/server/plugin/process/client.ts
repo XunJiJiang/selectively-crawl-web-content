@@ -786,6 +786,7 @@ export class PluginProcessClient {
                     await this.call('socket.connect', {
                       index,
                       connectionId,
+                      workbenchPage: context.workbenchPage,
                       query: context.query.toString(),
                       request: {
                         method: context.req.method ?? 'GET',

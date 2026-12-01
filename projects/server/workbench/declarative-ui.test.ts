@@ -39,6 +39,43 @@ async function setup(program: string, invoke: (data: Record<string, unknown>) =>
   return { service, instance };
 }
 describe('handler execution and page authorization', () => {
+  it.each([null, 'center'])('passes sidebar focus separately from the source and gates opening (%s)', async (focusedTabId) => {
+    const service = new DeclarativeUIService();
+    const snapshot = registry("save()|core:page.open('#/works',$prev)");
+    snapshot.views[0].surface = 'auxiliarySidebar';
+    const invoke = vi.fn(async () => ({ hasValue: true, value: focusedTabId === null }));
+    await service.install('p', 'epoch', process.cwd(), snapshot, invoke);
+    const view = await service.create({
+      pluginId: 'p',
+      surface: 'auxiliarySidebar',
+      viewId: 'test',
+      windowId: 'window',
+      workspaceId: 'workspace',
+      tabId: null,
+      sourceTabId: null,
+      sourceFrameEpoch: null,
+      focusedTabId,
+    });
+    try {
+      const result = await service.execute(view.id, 'window', {
+        bindingId: view.compiled.events.find((event) => event.event === 'click')!.id,
+        eventId: 'click',
+        renderRevision: view.renderRevision,
+        fields: { query: '' },
+      });
+      expect(invoke).toHaveBeenCalledWith(expect.objectContaining({
+        name: 'save',
+        context: expect.objectContaining({ focusedTabId, sourceTabId: null }),
+      }));
+      expect(result).toMatchObject({
+        status: 'succeeded',
+        effects: focusedTabId ? [] : [expect.objectContaining({ type: 'page.open' })],
+      });
+    } finally {
+      service.release(view.id);
+    }
+  });
+
   it.each([
     [{ format: 'html', version: 2, html: '<p>Fixed</p>' }, { width: 300, height: 120 }],
     [{ format: 'json', version: 1, root: { type: 'text', text: 'JSON' } }, undefined],

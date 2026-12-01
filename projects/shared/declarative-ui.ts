@@ -123,6 +123,8 @@ export interface HandlerContext {
   workspaceId: string;
   source: { kind: UISurface; viewId: string; name?: string };
   sourceTabId: string | null;
+  /** Focused center tab belonging to this plugin, for workbench sidebars. */
+  focusedTabId?: string | null;
   event?: NormalizedUIEvent;
   readValue(name: string): FieldValue;
   signal: AbortSignal;
@@ -145,6 +147,7 @@ export interface RenderContext {
   viewId: string;
   tabId: string | null;
   sourceTabId: string | null;
+  focusedTabId?: string | null;
   signal: AbortSignal;
 }
 export type UIContent =

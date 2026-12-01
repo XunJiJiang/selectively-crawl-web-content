@@ -40,11 +40,11 @@ HTTP 在插件激活前启动。加载器最多同时激活两个插件，成功
 公共 TPluginApi / TPluginRequestContext 默认描述第二版。API handler 使用 `{ request: { method, url, params, query, headers } }`，不存在 Express req/res。资源 handler 返回以下描述之一，媒体票据必须先由插件校验：
 
 ```ts
-{ kind: 'file', path: absolutePath, contentType, downloadName, headers }
+{ kind: 'file', path: absolutePath, contentType, downloadName, allowDotfiles, headers }
 { kind: 'response', status: 404, body: 'not found', headers }
 ```
 
-文件只通过描述跨 IPC，core 使用 Express sendFile/download 处理 Range、背压和断开。文件描述只来自服务端回调，不接受浏览器直接指定路径。WebSocket 的真实连接、Origin/site/token 校验和客户端集合仍由 core 持有；子进程使用 connectionId、request、query 及本地 send/broadcast/close 回调。断开与延迟 onConnect 的 cleanup 均在宿主内执行。
+文件只通过描述跨 IPC，core 使用 Express sendFile/download 处理 Range、背压和断开。文件描述只来自服务端回调，不接受浏览器直接指定路径。插件在确认真实路径位于允许的根目录后，可设置 allowDotfiles: true，以发送点号文件或隐藏目录中的文件。WebSocket 的真实连接、Origin/site/token 校验和客户端集合仍由 core 持有；子进程使用 connectionId、request、query 及本地 send/broadcast/close 回调。断开与延迟 onConnect 的 cleanup 均在宿主内执行。
 
 动态 HTML 支持 Promise，正常请求从子进程读取。读取超过 1 秒时可返回最近一次成功快照；在后台忙时主题可能暂时使用旧值，之后重新加载即可更新。没有 html 回调时，core 直接读取 entry 文件。静态资产不经过插件 IPC。
 

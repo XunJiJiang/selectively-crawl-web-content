@@ -52,8 +52,12 @@ async function renderedFixture(content: UIContent, surface: UISurface = 'mainSid
     sourceTabId: null,
     sourceFrameEpoch: null,
   };
-  const request = vi.fn(async (path: string, _body?: unknown): Promise<unknown> => {
-    if (path === '/ui/instances' || path.endsWith('/content')) {
+  const request = vi.fn(async (path: string, body?: unknown): Promise<unknown> => {
+    if (path === '/ui/instances') {
+      const focus = (body as { focusedTabId?: string | null }).focusedTabId;
+      return focus === undefined ? instance : { ...instance, focusedTabId: focus };
+    }
+    if (path.endsWith('/content')) {
       return instance;
     }
     if (path.endsWith('/data')) {
@@ -90,6 +94,27 @@ async function renderedFixture(content: UIContent, surface: UISurface = 'mainSid
 }
 
 describe('DeclarativeView rendering', () => {
+  it('recreates an explicit auxiliary sidebar when center focus changes without a source document', async () => {
+    const { view, request } = await renderedFixture({
+      format: 'json',
+      version: 1,
+      root: { type: 'text', text: 'Statistics' },
+    }, 'auxiliarySidebar');
+    for (const focusedTabId of ['plugin-page', null, 'second-plugin-page']) {
+      view.focusedTabId = focusedTabId;
+      await view.updateComplete;
+      await vi.waitFor(() => {
+        expect(request).toHaveBeenCalledWith('/ui/instances', expect.objectContaining({
+          focusedTabId,
+          sourceTabId: null,
+          sourceFrameEpoch: null,
+        }));
+        expect(view.shadowRoot?.querySelector('#content')?.textContent).toContain('Statistics');
+      });
+    }
+    expect(request.mock.calls.filter(([path]) => path.endsWith('/release'))).toHaveLength(3);
+  });
+
   it('places independent accessible validation messages directly below each control', async () => {
     const { view } = await renderedFixture({
       format: 'json',

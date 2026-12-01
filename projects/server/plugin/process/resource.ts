@@ -40,6 +40,7 @@ export async function sendResource(
   if (resource.contentType) {
     res.setHeader('Content-Type', resource.contentType);
   }
+  const options = resource.allowDotfiles === true ? { dotfiles: 'allow' as const } : {};
   await new Promise<void>((resolve, reject) => {
     const done = (error?: Error | null) => {
       if (!error || req.destroyed || res.destroyed) {
@@ -49,9 +50,9 @@ export async function sendResource(
       }
     };
     if (resource.downloadName !== undefined) {
-      res.download(resource.path, resource.downloadName, done);
+      res.download(resource.path, resource.downloadName, options, done);
     } else {
-      res.sendFile(resource.path, done);
+      res.sendFile(resource.path, options, done);
     }
   });
 }

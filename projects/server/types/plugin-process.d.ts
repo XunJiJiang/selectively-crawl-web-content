@@ -26,6 +26,8 @@ export type ResourceResponse =
       path: string;
       contentType?: string;
       downloadName?: string;
+      /** Opt in after validating the absolute file path, including hidden ancestors. */
+      allowDotfiles?: boolean;
       headers?: Record<string, string>;
     }
   | {
@@ -46,6 +48,8 @@ export interface ProcessResource {
 
 export interface ProcessSocketContext extends ProcessRequestContext {
   connectionId: string;
+  /** Workbench page identity from the authenticated page session, when available. */
+  workbenchPage?: { workspaceId: string; tabId: string };
   channel: string;
   query: URLSearchParams;
   send: (data: unknown) => void;

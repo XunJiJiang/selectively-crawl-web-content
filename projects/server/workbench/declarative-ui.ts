@@ -58,6 +58,7 @@ interface Instance {
   workspaceId: string;
   tabId: string | null;
   sourceTabId: string | null;
+  focusedTabId?: string | null;
   sourceFrameEpoch: string | null;
   surface: UISurface;
   viewId: string;
@@ -901,6 +902,7 @@ export class DeclarativeUIService {
     workspaceId: string;
     tabId: string | null;
     sourceTabId: string | null;
+    focusedTabId?: string | null;
     sourceFrameEpoch: string | null;
   }) {
     for (const instance of [...this.instances.values()]) {
@@ -956,6 +958,7 @@ export class DeclarativeUIService {
       compiled: instance.compiled,
       tooltipSize: instance.tooltipSize,
       sourceTabId: instance.sourceTabId,
+      focusedTabId: instance.focusedTabId,
       sourceFrameEpoch: instance.sourceFrameEpoch,
       workspaceId: instance.workspaceId,
       assetRoot: `/web/ui/assets/${encodeURIComponent(instance.pluginId)}/${encodeURIComponent(instance.owner)}`,
@@ -979,6 +982,7 @@ export class DeclarativeUIService {
       workspaceId: instance.workspaceId,
       tabId: instance.tabId,
       sourceTabId: instance.sourceTabId,
+      focusedTabId: instance.focusedTabId,
       source: { kind: instance.surface, viewId: instance.viewId },
       invocation,
       event,
@@ -2246,6 +2250,10 @@ export class DeclarativeUIService {
       return this.run(instance, binding.program.branches, nextEvent, effects, depth + 1);
     }
     if (effectNames.has(name)) {
+      if (name === 'page.open' && args[1] !== undefined) {
+        uiAssert(typeof args[1] === 'boolean', 'UI_INVALID_VALUE_TYPE', '页面打开条件必须为布尔值');
+        if (!args[1]) return null;
+      }
       if (
         [
           'clipboard.writeText',

@@ -578,6 +578,10 @@ export class AppRoot extends LitElement {
   private get current() {
     return this.store.workspace ? activeTab(this.snapshot) : undefined;
   }
+  private focusedPluginTabId(pluginId: string) {
+    const tab = this.current;
+    return tab?.kind === 'plugin' && tab.pluginId === pluginId ? tab.id : null;
+  }
   private async openInternal(page: InternalPage) {
     this.inspectedTab = undefined;
     await this.store.update((s) => {
@@ -2445,6 +2449,7 @@ export class AppRoot extends LitElement {
             .pluginId=${custom.pluginId}
             surface="auxiliarySidebar"
             .viewId=${custom.id}
+            .focusedTabId=${this.focusedPluginTabId(custom.pluginId)}
             .sourceTabId=${this.inspectedTab || explicit
               ? null
               : tab?.kind === 'plugin'
@@ -2614,6 +2619,7 @@ export class AppRoot extends LitElement {
         v.id === layout.mainSidebar.selectedView.viewId,
     );
     if (custom) {
+      const focusedTabId = this.focusedPluginTabId(custom.pluginId);
       return html`<aside class="main-sidebar" data-visible=${this.visible('main')}>
         <div
           class="resize-handle main-resize"
@@ -2634,10 +2640,8 @@ export class AppRoot extends LitElement {
           .pluginId=${custom.pluginId}
           surface="mainSidebar"
           .viewId=${custom.id}
-          .sourceTabId=${this.current?.kind === 'plugin' &&
-          this.current.pluginId === custom.pluginId
-            ? this.current.id
-            : null}
+          .focusedTabId=${focusedTabId}
+          .sourceTabId=${focusedTabId}
         ></wb-declarative-view>
       </aside>`;
     }
