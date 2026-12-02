@@ -10,7 +10,7 @@ export interface Manifest {
   title?: string;
   description?: string;
   configuration?: {
-    definitions: import('../../types/plugin-config.d.ts').ConfigDefinition[];
+    definitions: import('../../types/plugin-config.d.ts').ConfigDefinitions;
     hasValidator: boolean;
   };
   command?: {

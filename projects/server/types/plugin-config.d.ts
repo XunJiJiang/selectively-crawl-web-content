@@ -11,7 +11,8 @@ export interface ConfigSnapshot {
   effectiveValues: Record<string, string>;
   revision: number;
   schemaRevision: number;
-  definitions: ConfigDefinition[];
+  /** A null tab marks a retired page whose definition still applies to stored values. */
+  definitions: (ConfigDefinition & { tab?: { label: string; order: number } | null })[];
   definitionSources?: Record<string, 'backend' | 'legacy-unverified'>;
 }
 /** Layout-only grouping; itemIds reference ids in the definition's authoritative items list. */
@@ -54,6 +55,12 @@ export interface ConfigDefinition {
     };
   }[];
 }
+/** Each tab wraps an existing configuration definition. Array order is display order. */
+export interface ConfigDefinitionTab {
+  label: string;
+  config: ConfigDefinition;
+}
+export type ConfigDefinitions = ConfigDefinition | ConfigDefinition[] | ConfigDefinitionTab[];
 /** Persistent strings, isolated to the current plugin directory. No JSON coercion. */
 export interface PluginConfig {
   get(key: string): Promise<string | undefined>;

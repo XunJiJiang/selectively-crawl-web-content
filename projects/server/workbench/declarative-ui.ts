@@ -1150,7 +1150,8 @@ export class DeclarativeUIService {
       }
     }
     instance.compiled = this.compile(reg, content as never, instance);
-    instance.tooltipSize = instance.compiled.format === 'html' && !textTooltip ? tooltipSize : undefined;
+    instance.tooltipSize =
+      instance.compiled.format === 'html' && !textTooltip ? tooltipSize : undefined;
     instance.registryRevision = reg?.revision ?? 0;
     instance.revision++;
     instance.fields = {};
@@ -1281,12 +1282,16 @@ export class DeclarativeUIService {
       ? (data.properties as unknown as { key: string; label: string; value: string }[])
       : [];
     const configFields = new Set<string>();
-    const configSections = config.definitions.flatMap((definition, definitionIndex): UINode[] => {
+    const visibleDefinitions = config.definitions.filter((definition) => definition.tab !== null);
+    const tabCount = visibleDefinitions.filter((definition) => definition.tab).length;
+    const configSections = visibleDefinitions.map((definition, definitionIndex) => {
+      const label = definition.label ?? (tabCount === 1 ? definition.tab?.label : undefined);
       const rows = definition.items.map((item, itemIndex): UINode => {
         const name = 'config-f' + createHash('sha256').update(item.key).digest('hex').slice(0, 16);
         const disabled =
           item.control === 'readonly' ||
           item.validationPolicy === 'page-required' ||
+          configFields.has(name) ||
           !getPluginConfig().definitionVerified(instance.pluginId, definition.id);
         if (!disabled) {
           configFieldMap.set(name, item.key);
@@ -1350,27 +1355,29 @@ export class DeclarativeUIService {
         };
       });
       if (!definition.groups?.length) {
-        return [
-          {
+        return {
+          definition,
+          content: {
             type: 'group',
             key: `config-definition-${definitionIndex}`,
-            label: definition.label ?? definition.id,
+            label: label ?? (definition.tab ? undefined : definition.id),
             description: definition.description,
             footer: definition.footer,
             children: rows,
-          },
-        ];
+          } satisfies UINode,
+        };
       }
       const byId = new Map(definition.items.map((item, index) => [item.id, rows[index]]));
       const assigned = new Set(definition.groups.flatMap((group) => group.itemIds));
       const sectionKey = `config-definition-${definitionIndex}`;
-      return [
-        {
+      return {
+        definition,
+        content: {
           type: 'stack',
           key: sectionKey,
           gap: 'large',
           children: [
-            ...(definition.label ? [text(`${sectionKey}-label`, definition.label, 'title')] : []),
+            ...(label ? [text(`${sectionKey}-label`, label, 'title')] : []),
             ...(definition.description
               ? [text(`${sectionKey}-description`, definition.description, 'muted')]
               : []),
@@ -1395,17 +1402,40 @@ export class DeclarativeUIService {
               ? [text(`${sectionKey}-footer`, definition.footer, 'muted')]
               : []),
           ],
-        },
-      ];
+        } satisfies UINode,
+      };
     });
+    const tabbedSections = configSections
+      .flatMap(({ definition, content }) =>
+        definition.tab ? [{ id: definition.id, ...definition.tab, content }] : [],
+      )
+      .sort((a, b) => a.order - b.order);
+    const configContent: UINode[] =
+      tabCount > 1
+        ? [
+            {
+              type: 'tabs',
+              key: 'inspector-config-tabs',
+              label: '配置页签',
+              tabs: tabbedSections.map(({ id, label, content }) => ({
+                id: 'tab-' + createHash('sha256').update(id).digest('hex').slice(0, 16),
+                label,
+                children: [content],
+              })),
+            },
+            ...configSections
+              .filter(({ definition }) => !definition.tab)
+              .map(({ content }) => content),
+          ]
+        : configSections.map(({ content }) => content);
     const configForm: UINode = {
       type: 'form',
       key: 'inspector-config-form',
       name: 'inspectorConfig',
       events: { submit: 'core:inspector.config.save($event)' },
       children: [
-        ...(configSections.length
-          ? configSections
+        ...(configContent.length
+          ? configContent
           : [text('no-config', '插件后端尚未注册配置项。', 'muted')]),
         ...(configFields.size
           ? [
@@ -2253,9 +2283,12 @@ export class DeclarativeUIService {
     if (effectNames.has(name)) {
       if (
         name === 'settings.open' &&
-        this.registrations.get(instance.pluginId)?.snapshot.views.some(
-          (view) => view.surface === 'auxiliarySidebar' && view.definition.hideCurrentPage === true,
-        )
+        this.registrations
+          .get(instance.pluginId)
+          ?.snapshot.views.some(
+            (view) =>
+              view.surface === 'auxiliarySidebar' && view.definition.hideCurrentPage === true,
+          )
       ) {
         return null;
       }

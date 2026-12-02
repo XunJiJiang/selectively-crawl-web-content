@@ -105,7 +105,25 @@ const definitionSchema = z
       });
     });
   });
+const registrationSchema = z.union([
+  definitionSchema,
+  z.array(definitionSchema),
+  z
+    .array(
+      z.strictObject({
+        label: z.string().trim().min(1).max(500),
+        config: definitionSchema,
+      }),
+    )
+    .max(32),
+]);
 type Validator = (values: Record<string, string>) => Promise<Record<string, string>>;
+type RegisteredDefinition = ConfigSnapshot['definitions'][number];
+
+function itemContract(item: ConfigDefinition['items'][number]) {
+  return json([item.defaultValue, item.rules, item.validationPolicy, item.control === 'readonly']);
+}
+
 export class PluginConfigService {
   private validators = new Map<string, Validator>();
   private confirmedDefinitions = new Set<string>();
@@ -142,7 +160,7 @@ export class PluginConfigService {
           'SELECT descriptor_json FROM config_definitions WHERE plugin_id=? ORDER BY definition_id',
         )
         .all(pluginId) as { descriptor_json: string }[]
-    ).map((r) => JSON.parse(r.descriptor_json) as ConfigDefinition);
+    ).map((r) => JSON.parse(r.descriptor_json) as RegisteredDefinition);
     const defaults = definitions.flatMap((d) =>
       d.items.filter((i) => i.defaultValue !== undefined).map((i) => [i.key, i.defaultValue ?? '']),
     );
@@ -178,63 +196,86 @@ export class PluginConfigService {
     return Object.hasOwn(values, key) ? values[key] : undefined;
   }
   define(pluginId: string, input: unknown, baseRevision: number) {
-    const definition = definitionSchema.parse(input);
-    const before = this.snapshot(pluginId);
-    this.cas(before, baseRevision);
-    if (json(before.definitions.find((d) => d.id === definition.id)) === json(definition)) {
-      this.confirmedDefinitions.add(JSON.stringify([pluginId, definition.id]));
-      return before;
-    }
+    return this.defineBatch(pluginId, [definitionSchema.parse(input)], baseRevision);
+  }
+  registerDefinitions(pluginId: string, input: unknown) {
+    const parsed = registrationSchema.parse(input);
+    const definitions = (Array.isArray(parsed) ? parsed : [parsed]).map((entry, order) =>
+      'config' in entry ? { ...entry.config, tab: { label: entry.label, order } } : entry,
+    );
+    return this.defineBatch(pluginId, definitions, undefined, true);
+  }
+  private defineBatch(
+    pluginId: string,
+    definitions: RegisteredDefinition[],
+    baseRevision?: number,
+    replaceTabLayout = false,
+  ) {
+    const incoming = new Map(definitions.map((definition) => [definition.id, definition]));
+    assert(incoming.size === definitions.length, 'definition_conflict', '配置定义 id 重复', 409);
     const db = this.storage.config;
-    const result = db.transaction(() => {
+    const changed = db.transaction(() => {
       const current = this.snapshot(pluginId);
-      this.cas(current, baseRevision);
+      this.cas(current, baseRevision ?? current.revision);
+      const previous = new Map(
+        current.definitions.map((definition) => [definition.id, definition]),
+      );
       const byKey = new Map(
         current.definitions
-          .filter((d) => d.id !== definition.id)
+          .filter((d) => !incoming.has(d.id))
           .flatMap((d) => d.items.map((i) => [i.key, i] as const)),
       );
-      const keys = new Set<string>();
-      for (const item of definition.items) {
-        assert(!keys.has(item.key), 'definition_conflict', '配置定义包含重复键', 409);
-        keys.add(item.key);
-        const existing = byKey.get(item.key);
-        assert(
-          !existing ||
-            json([
-              existing.defaultValue,
-              existing.rules,
-              existing.validationPolicy,
-              existing.control === 'readonly',
-            ]) ===
-              json([
-                item.defaultValue,
-                item.rules,
-                item.validationPolicy,
-                item.control === 'readonly',
-              ]),
-          'definition_conflict',
-          '同一个键的定义不兼容',
-          409,
-        );
-        if (item.defaultValue !== undefined) {
-          this.validate(item.defaultValue, item);
+      const updates = definitions.filter(
+        (definition) => json(previous.get(definition.id)) !== json(definition),
+      );
+      for (const definition of definitions) {
+        const keys = new Set<string>();
+        for (const item of definition.items) {
+          assert(!keys.has(item.key), 'definition_conflict', '配置定义包含重复键', 409);
+          keys.add(item.key);
+          const existing = byKey.get(item.key);
+          assert(
+            !existing || itemContract(existing) === itemContract(item),
+            'definition_conflict',
+            '同一个键的定义不兼容',
+            409,
+          );
+          byKey.set(item.key, item);
+          if (item.defaultValue !== undefined) {
+            this.validate(item.defaultValue, item);
+          }
         }
       }
+      if (replaceTabLayout) {
+        for (const definition of current.definitions) {
+          if (definition.tab && !incoming.has(definition.id)) {
+            updates.push({ ...definition, tab: null });
+          }
+        }
+      }
+      if (!updates.length) return;
       const revision = current.revision + 1;
-      db.prepare(
+      const put = db.prepare(
         'INSERT INTO config_definitions VALUES (?,?,?,?,?) ON CONFLICT(plugin_id,definition_id) DO UPDATE SET schema_version=excluded.schema_version,descriptor_json=excluded.descriptor_json,revision=excluded.revision',
-      ).run(pluginId, definition.id, definition.schemaVersion, json(definition), revision);
+      );
+      for (const definition of updates) {
+        put.run(pluginId, definition.id, definition.schemaVersion, json(definition), revision);
+      }
       this.revision(pluginId, revision);
-      return this.snapshot(pluginId);
+      return [
+        ...new Set(
+          updates.flatMap((definition) => [
+            ...(previous.get(definition.id)?.items.map((i) => i.key) ?? []),
+            ...definition.items.map((i) => i.key),
+          ]),
+        ),
+      ];
     })();
-    this.confirmedDefinitions.add(JSON.stringify([pluginId, definition.id]));
-    this.changed(pluginId, result, [
-      ...new Set([
-        ...(before.definitions.find((d) => d.id === definition.id)?.items.map((i) => i.key) ?? []),
-        ...definition.items.map((i) => i.key),
-      ]),
-    ]);
+    for (const definition of definitions) {
+      this.confirmedDefinitions.add(JSON.stringify([pluginId, definition.id]));
+    }
+    const result = this.snapshot(pluginId);
+    if (changed) this.changed(pluginId, result, changed);
     return result;
   }
   private cas(current: ConfigSnapshot, baseRevision: number) {

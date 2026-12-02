@@ -65,7 +65,7 @@ const content = {
 
 `config` 不能与 `children` 或 `events` 同时声明。后端 `configuration.definitions` 也支持可选的 `label`、`description`、`footer`，用于核心配置页的分组标题、上方说明和下方说明；配置项的 control 另支持 checkbox。核心配置页继续通过“保存更改”批量提交。
 
-在“页面信息 → 配置”中，配置定义直接按连续分组显示。需要在一个定义内划分多个组时，通过 `groups` 引用同一个 `items` 列表中的配置项 id：
+在“页面信息 → 配置”中，`configuration.definitions` 可以直接接收单个配置定义或配置定义列表，这些定义按连续分组显示。一个定义可以通过 `groups` 引用同一个 `items` 列表中的配置项 id。
 
 ```ts
 {
@@ -84,3 +84,16 @@ const content = {
 ```
 
 分组只控制布局，不复制配置值或改变配置键。组 id 不能重复，每个 `itemIds` 必须引用存在且尚未分组的配置项；未被引用的配置项显示为独立设置行。不提供 groups 的旧定义继续显示为一个分组。所有组共用原有的保存、重置、后端校验及冲突处理。
+
+如果需要可切换的页签，可以把 `configuration.definitions` 写成以下形式。每个 `config` 都是完整的配置定义，也支持 `groups`。
+
+```ts
+configuration: {
+  definitions: [
+    { label: '常规', config: generalDefinition },
+    { label: '外观', config: appearanceDefinition },
+  ],
+}
+```
+
+两个及以上条目会按数组顺序显示页签，单个条目直接显示内容。每个 `config.id` 在该插件内唯一。页签切换时保留草稿，“保存更改”和“重置”仍作用于整张配置表单。

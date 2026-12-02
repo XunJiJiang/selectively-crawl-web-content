@@ -71,9 +71,27 @@ beforeAll(async () => {
       path.join(directory, 'index.html'),
       '<HTML><HEAD><script>globalThis.appStarted=true;</script></HEAD><BODY>ready</BODY></HTML>',
     );
+    const persist = {
+      id: 'config',
+      schemaVersion: '1',
+      items: [{ id: 'persist', key: 'persist', label: 'Persist', control: 'text', defaultValue: '' }],
+    };
+    const definitions = id === 'alpha'
+      ? [
+          { label: 'General', config: persist },
+          {
+            label: 'Details',
+            config: {
+              id: 'about',
+              schemaVersion: '1',
+              items: [{ id: 'details', key: 'details', label: 'Details', control: 'readonly' }],
+            },
+          },
+        ]
+      : [persist];
     await fs.writeFile(
       path.join(directory, 'index.ts'),
-      `let config;let changes=[];let feedback;let notice;let task;export default {title:'Export ${id}',description:'Description',onRequest(){},configuration:{definitions:[{id:'config',schemaVersion:'1',items:[{id:'persist',key:'persist',label:'Persist',control:'text',defaultValue:''}]}]},async onLoad(logger,context){config=context.config;feedback=context.workbench;await config.set('persist','${id}');config.subscribe(change=>changes.push(change));const ui=context.workbench.ui;await ui.handlers.register('echo',{readOnly:true,run(...args){return args;}});await ui.registerMainSidebar({id:'overview',title:'Overview',icon:{kind:'builtin',name:'info'},content:{format:'html',version:1,html:'<input name="q"><button for="q" onclick="core:string.trim($for:q)|echo($prev)">Go</button>'}});await ui.registerAuxiliarySidebar({id:'details',title:'Details',icon:{kind:'builtin',name:'info'},content:{format:'html',version:1,html:'<p>Details</p>'}});await ui.registerStatusBar({id:'state',ariaLabel:'State',text:'Ready',tooltip:{content:{format:'text',text:'Details'}}});logger.workbench.success('Ready ${id}');},ui:{entry:'./index.html',api:[{method:'POST',path:'/feedback',async handler(){task=await feedback.tasks.create({title:'进程任务',progress:null});notice=await feedback.logger.info('进程通知',{progress:null,autoRead:false,systemNotification:true,actions:[{label:'完成',async onClick(){await task.succeed('完成');await notice.update({title:'已完成',level:'success',progress:100});}}]});await task.setProgress(35);return {notification:await notice.getState(),task:await task.getState()};}},{method:'GET',path:'/read',async handler(){return {value:await config.get('persist'),changes};}},{method:'POST',path:'/write',async handler(data){await config.set('persist',data.value);return await config.list();}}]}};`,
+      `let config;let changes=[];let feedback;let notice;let task;export default {title:'Export ${id}',description:'Description',onRequest(){},configuration:{definitions:${JSON.stringify(definitions)}},async onLoad(logger,context){config=context.config;feedback=context.workbench;await config.set('persist','${id}');config.subscribe(change=>changes.push(change));const ui=context.workbench.ui;await ui.handlers.register('echo',{readOnly:true,run(...args){return args;}});await ui.registerMainSidebar({id:'overview',title:'Overview',icon:{kind:'builtin',name:'info'},content:{format:'html',version:1,html:'<input name="q"><button for="q" onclick="core:string.trim($for:q)|echo($prev)">Go</button>'}});await ui.registerAuxiliarySidebar({id:'details',title:'Details',icon:{kind:'builtin',name:'info'},content:{format:'html',version:1,html:'<p>Details</p>'}});await ui.registerStatusBar({id:'state',ariaLabel:'State',text:'Ready',tooltip:{content:{format:'text',text:'Details'}}});logger.workbench.success('Ready ${id}');},ui:{entry:'./index.html',api:[{method:'POST',path:'/feedback',async handler(){task=await feedback.tasks.create({title:'进程任务',progress:null});notice=await feedback.logger.info('进程通知',{progress:null,autoRead:false,systemNotification:true,actions:[{label:'完成',async onClick(){await task.succeed('完成');await notice.update({title:'已完成',level:'success',progress:100});}}]});await task.setProgress(35);return {notification:await notice.getState(),task:await task.getState()};}},{method:'GET',path:'/read',async handler(){return {value:await config.get('persist'),changes};}},{method:'POST',path:'/write',async handler(data){await config.set('persist',data.value);return await config.list();}}]}};`,
     );
   }
   getWorkbench();
@@ -297,7 +315,9 @@ it('registers declarative UI through real IPC and executes the core current-page
     .filter((node) => node.attrs?.['data-ui-tab-trigger'])
     .map((node) => node.attrs?.['data-ui-tab-trigger']);
   expect(currentTabs).toEqual(expect.arrayContaining(['properties', 'config', 'diagnostics']));
-  expect(currentNodes.filter((node) => node.attrs?.['data-ui-tabs'])).toHaveLength(2);
+  expect(currentTabs).toHaveLength(5);
+  expect(currentNodes.filter((node) => node.attrs?.['data-ui-tabs']).map((node) => node.attrs?.['data-ui-key']))
+    .toEqual(['current-page-tabs', 'inspector-config-tabs']);
   expect(current.compiled.events.some((event: { event: string }) => event.event === 'submit')).toBe(
     true,
   );

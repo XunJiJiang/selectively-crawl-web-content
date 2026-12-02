@@ -262,7 +262,7 @@ namespace SCWC {
     title?: string;
     description?: string;
     configuration?: {
-      definitions?: import('../types/plugin-config.d.ts').ConfigDefinition[];
+      definitions?: import('../types/plugin-config.d.ts').ConfigDefinitions;
       normalize?: (
         values: Record<string, string>,
       ) => Record<string, string> | Promise<Record<string, string>>;

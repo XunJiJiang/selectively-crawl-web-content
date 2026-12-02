@@ -271,7 +271,7 @@ export class PluginProcessClient {
         values: unknown;
         keys: string[];
         baseRevision?: number;
-        definitions: import('../../types/plugin-config.d.ts').ConfigDefinition[];
+        definitions: unknown;
       };
       if (method === 'config.get') {
         return service.get(pluginId, data.key);
@@ -283,9 +283,7 @@ export class PluginProcessClient {
         this.releaseConfigValidator ??= service.bindValidator(pluginId, (values) =>
           this.call('config.validate', values),
         );
-        for (const definition of data.definitions) {
-          service.define(pluginId, definition, service.snapshot(pluginId).revision);
-        }
+        service.registerDefinitions(pluginId, data.definitions);
         return;
       }
       if (method === 'config.update' || method === 'config.reset') {

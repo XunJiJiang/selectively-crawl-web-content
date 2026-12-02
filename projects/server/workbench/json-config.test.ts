@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { WorkbenchStorage } from './storage.ts';
 import { PluginConfigService } from './plugin-config.ts';
 import { DeclarativeUIService } from './declarative-ui.ts';
-import type { UIWireRegistry } from '../../shared/declarative-ui.ts';
+import type { SafeNode, UIWireRegistry } from '../../shared/declarative-ui.ts';
+import { requireValue } from '../../shared/workbench-protocol.ts';
 
 const fixture = vi.hoisted(() => ({ config: undefined as PluginConfigService | undefined }));
 vi.mock('./plugin-config.ts', async (original) => ({
@@ -13,11 +14,104 @@ vi.mock('./plugin-config.ts', async (original) => ({
     return fixture.config;
   },
 }));
+vi.mock('./catalog.ts', () => ({
+  pluginCatalog: {
+    require: async () => ({
+      title: 'Plugin',
+      diagnostics: [],
+      runtime: {},
+      ui: { diagnostics: [] },
+    }),
+  },
+}));
 let storage: WorkbenchStorage;
 let service: DeclarativeUIService;
 afterEach(() => {
   service?.releaseOwner('epoch');
   storage?.close();
+});
+
+it('renders registered configuration tabs in array order and saves fields from both panels', async () => {
+  storage = new WorkbenchStorage(':memory:', ':memory:');
+  const config = (fixture.config = new PluginConfigService(storage));
+  const definition = (id: string) => ({
+    id,
+    schemaVersion: '1',
+    groups: [{ id: 'general', label: `${id} group`, itemIds: ['title'] }],
+    items: [{ id: 'title', key: id, label: '标题', control: 'text', defaultValue: id }],
+  });
+  const first = definition('z-first');
+  const second = definition('a-second');
+  const definitions = [
+    { label: '常规', config: first },
+    { label: '外观', config: second },
+  ];
+  const registration = config.registerDefinitions('p', definitions);
+  expect(config.registerDefinitions('p', definitions).revision).toBe(registration.revision);
+  expect(() =>
+    config.registerDefinitions('p', [definitions[0], { ...definitions[1], config: first }]),
+  ).toThrow(/id 重复/);
+  expect(config.snapshot('p')).toEqual(registration);
+
+  service = new DeclarativeUIService();
+  const create = () =>
+    service.create({
+      pluginId: 'p',
+      surface: 'currentPage',
+      viewId: 'current-page',
+      windowId: 'window',
+      workspaceId: 'workspace',
+      tabId: null,
+      sourceTabId: null,
+      sourceFrameEpoch: null,
+    });
+  const flatten = (node: SafeNode): SafeNode[] => [node, ...(node.children ?? []).flatMap(flatten)];
+  const view = await create();
+  const form = requireValue(
+    view.compiled.nodes.flatMap(flatten).find((node) => node.tag === 'form'),
+  );
+  const nodes = flatten(form);
+  expect(
+    nodes.filter((node) => node.attrs?.role === 'tab').map((node) => node.children?.[0]?.text),
+  ).toEqual(['常规', '外观']);
+  const panels = nodes.filter((node) => node.attrs?.role === 'tabpanel');
+  expect(panels).toHaveLength(2);
+  const names = panels.map((panel) =>
+    requireValue(flatten(panel).find((node) => node.tag === 'input')?.attrs?.name),
+  );
+  expect(flatten(panels[0]).some((node) => node.text === 'z-first group')).toBe(true);
+  const submit = requireValue(view.compiled.events.find((event) => event.event === 'submit'));
+  expect(submit.capture).toEqual(names);
+  await expect(
+    service.execute(view.id, 'window', {
+      bindingId: submit.id,
+      eventId: 'save',
+      renderRevision: view.renderRevision,
+      fields: { [names[0]]: 'first draft', [names[1]]: 'second draft' },
+    }),
+  ).resolves.toMatchObject({ status: 'succeeded' });
+  expect(config.snapshot('p').values).toEqual({
+    'z-first': 'first draft',
+    'a-second': 'second draft',
+  });
+  service.release(view.id);
+
+  for (const { input, fields } of [
+    { input: [definitions[0]], fields: 1 },
+    { input: first, fields: 1 },
+    { input: [first, second], fields: 2 },
+  ]) {
+    config.registerDefinitions('p', input);
+    const flatView = await create();
+    const flatNodes = flatView.compiled.nodes.flatMap(flatten);
+    expect(flatNodes.filter((node) => node.attrs?.role === 'tab')).toHaveLength(3);
+    expect(flatNodes.filter((node) => node.tag === 'input')).toHaveLength(fields);
+    service.release(flatView.id);
+  }
+  expect(config.snapshot('p').values).toEqual({
+    'z-first': 'first draft',
+    'a-second': 'second draft',
+  });
 });
 
 it('binds typed settings to SQLite without handlers, normalizes values and preserves conflicting drafts', async () => {
@@ -80,7 +174,13 @@ it('binds typed settings to SQLite without handlers, normalizes values and prese
               type: 'group',
               label: 'Settings',
               children: [
-                { type: 'setting', name: 'noteField', label: 'Title', config: 'title', minLength: 3 },
+                {
+                  type: 'setting',
+                  name: 'noteField',
+                  label: 'Title',
+                  config: 'title',
+                  minLength: 3,
+                },
                 {
                   type: 'setting',
                   name: 'limit',
@@ -156,9 +256,14 @@ it('binds typed settings to SQLite without handlers, normalizes values and prese
   expect(config.get('p', 'title')).toBe('other writer');
   await read({ noteField: 'next', enabled: true, limit: '3' });
   expect(await save('noteField', ' x ')).toMatchObject({
-    status: 'failed', effects: [], error: { field: 'noteField' },
+    status: 'failed',
+    effects: [],
+    error: { field: 'noteField' },
   });
   const invalidRead = (await read()).updates[0];
-  expect(invalidRead).toMatchObject({ field: 'noteField', error: expect.stringContaining('至少输入') });
+  expect(invalidRead).toMatchObject({
+    field: 'noteField',
+    error: expect.stringContaining('至少输入'),
+  });
   expect(invalidRead).not.toHaveProperty('value');
 });
