@@ -778,13 +778,21 @@ export class DeclarativeUIService {
     reg: Registration | undefined,
     content: Parameters<typeof compileUI>[0],
     instance?: Instance,
+    configContribution = false,
   ) {
     const result = compileUI(content, {
       resource: (raw) => {
         uiAssert(reg, 'UI_RESOURCE_DENIED', '核心模板不允许插件资源');
         return this.resource(reg, instance?.cap ?? 'validation', raw);
       },
-      validateCall: (n, r, w) => this.validateCall(reg, n, r, w),
+      validateCall: (n, r, w) => {
+        uiAssert(
+          !configContribution || !n.startsWith('core:inspector.config.'),
+          'UI_INVALID_CONTENT',
+          '插件配置内容不能调用核心配置表单的控制器',
+        );
+        this.validateCall(reg, n, r, w);
+      },
       reads: (name) => reg?.snapshot.handlers.find((h) => h.name === name)?.reads ?? [],
     });
     const names = new Set(result.fields.map((f) => f.name));
@@ -1284,8 +1292,54 @@ export class DeclarativeUIService {
     const configFields = new Set<string>();
     const visibleDefinitions = config.definitions.filter((definition) => definition.tab !== null);
     const tabCount = visibleDefinitions.filter((definition) => definition.tab).length;
+    const reg = this.registrations.get(instance.pluginId);
+    const customFields = new Set<string>();
+    const customForms = new Set<string>();
+    const customTrees = new Set<string>();
+    const customContent = (definition: (typeof visibleDefinitions)[number]): UINode[] => {
+      const content = definition.tab?.content;
+      if (!content || !reg || !getPluginConfig().definitionVerified(instance.pluginId, definition.id))
+        return [];
+      try {
+        const compiled = this.compile(reg, content, instance, true);
+        const forms = compiled.nodes.flatMap(function formNames(node): string[] {
+          return [
+            ...(node.tag === 'form' && node.attrs?.name ? [node.attrs.name] : []),
+            ...(node.children ?? []).flatMap(formNames),
+          ];
+        });
+        uiAssert(
+          new Set(forms).size === forms.length &&
+            forms.every((name) =>
+              !name.startsWith('inspector-config-') && name !== 'inspectorConfig' && !customForms.has(name),
+            ),
+          'UI_INVALID_CONTENT',
+          '插件配置表单名必须唯一且不能使用核心表单名',
+        );
+        for (const { name } of compiled.fields) {
+          uiAssert(
+            !name.startsWith('config-f') && !customFields.has(name),
+            'UI_INVALID_CONTENT',
+            '插件配置字段名必须唯一且不能使用核心前缀',
+          );
+        }
+        const trees = (compiled.trees ?? []).map((tree) => tree.key);
+        uiAssert(
+          trees.every((key) => !customTrees.has(key)),
+          'UI_INVALID_CONTENT',
+          '插件配置树的 key 必须唯一',
+        );
+        for (const { name } of compiled.fields) customFields.add(name);
+        for (const name of forms) customForms.add(name);
+        for (const key of trees) customTrees.add(key);
+        return [content.root];
+      } catch {
+        return [text('invalid-config-content', '插件自定义配置内容不可用。', 'muted')];
+      }
+    };
     const configSections = visibleDefinitions.map((definition, definitionIndex) => {
       const label = definition.label ?? (tabCount === 1 ? definition.tab?.label : undefined);
+      const fields: string[] = [];
       const rows = definition.items.map((item, itemIndex): UINode => {
         const name = 'config-f' + createHash('sha256').update(item.key).digest('hex').slice(0, 16);
         const disabled =
@@ -1296,6 +1350,7 @@ export class DeclarativeUIService {
         if (!disabled) {
           configFieldMap.set(name, item.key);
           configFields.add(name);
+          fields.push(name);
         }
         const key = `config-item-${definitionIndex}-${itemIndex}`;
         const input: UINode =
@@ -1354,9 +1409,12 @@ export class DeclarativeUIService {
           children: [input],
         };
       });
+      const custom = customContent(definition);
       if (!definition.groups?.length) {
         return {
           definition,
+          fields,
+          custom,
           content: {
             type: 'group',
             key: `config-definition-${definitionIndex}`,
@@ -1372,6 +1430,8 @@ export class DeclarativeUIService {
       const sectionKey = `config-definition-${definitionIndex}`;
       return {
         definition,
+        fields,
+        custom,
         content: {
           type: 'stack',
           key: sectionKey,
@@ -1405,10 +1465,54 @@ export class DeclarativeUIService {
         } satisfies UINode,
       };
     });
-    const tabbedSections = configSections
-      .flatMap(({ definition, content }) =>
-        definition.tab ? [{ id: definition.id, ...definition.tab, content }] : [],
-      )
+    function form(name: string, children: UINode[], fields: string[]): UINode {
+      return {
+        type: 'form',
+        key: name === 'inspectorConfig' ? 'inspector-config-form' : name,
+        name,
+        events: { submit: 'core:inspector.config.save($event)' },
+        children: [
+          ...children,
+          ...(fields.length
+            ? [
+                {
+                  type: 'stack',
+                  key: name + '-actions',
+                  direction: 'row',
+                  gap: 'small',
+                  children: [
+                    { type: 'button', key: name + '-save', text: '保存更改', submit: true },
+                    ...[
+                      ['reset', '重置'],
+                      ['discard', '接受远端值'],
+                      ['rebase', '保留草稿并重新校验'],
+                    ].map(([action, text]) => ({
+                      type: 'button',
+                      key: name + '-' + action,
+                      text,
+                      for: fields,
+                      events: { click: 'core:inspector.config.' + action + '($event)' },
+                    })),
+                  ],
+                },
+              ]
+            : []),
+        ],
+      };
+    }
+    const separateForms = configSections.some(({ custom }) => custom.length > 0);
+    const sections = configSections.map(({ definition, content, fields, custom }, index) => ({
+      id: definition.id,
+      tab: definition.tab,
+      children: [
+        separateForms && fields.length
+          ? form('inspector-config-' + index, [content], fields)
+          : content,
+        ...custom,
+      ],
+    }));
+    const tabbedSections = sections
+      .flatMap(({ id, tab, children }) => (tab ? [{ id, ...tab, children }] : []))
       .sort((a, b) => a.order - b.order);
     const configContent: UINode[] =
       tabCount > 1
@@ -1417,61 +1521,24 @@ export class DeclarativeUIService {
               type: 'tabs',
               key: 'inspector-config-tabs',
               label: '配置页签',
-              tabs: tabbedSections.map(({ id, label, content }) => ({
+              tabs: tabbedSections.map(({ id, label, children }) => ({
                 id: 'tab-' + createHash('sha256').update(id).digest('hex').slice(0, 16),
                 label,
-                children: [content],
+                children,
               })),
             },
-            ...configSections
-              .filter(({ definition }) => !definition.tab)
-              .map(({ content }) => content),
+            ...sections.filter(({ tab }) => !tab).flatMap(({ children }) => children),
           ]
-        : configSections.map(({ content }) => content);
-    const configForm: UINode = {
-      type: 'form',
-      key: 'inspector-config-form',
-      name: 'inspectorConfig',
-      events: { submit: 'core:inspector.config.save($event)' },
-      children: [
-        ...(configContent.length
-          ? configContent
-          : [text('no-config', '插件后端尚未注册配置项。', 'muted')]),
-        ...(configFields.size
-          ? [
-              {
-                type: 'stack',
-                key: 'config-actions',
-                direction: 'row',
-                gap: 'small',
-                children: [
-                  { type: 'button', key: 'config-save', text: '保存更改', submit: true },
-                  {
-                    type: 'button',
-                    key: 'config-reset',
-                    text: '重置',
-                    for: [...configFields],
-                    events: { click: 'core:inspector.config.reset($event)' },
-                  },
-                  {
-                    type: 'button',
-                    key: 'config-discard',
-                    text: '接受远端值',
-                    for: [...configFields],
-                    events: { click: 'core:inspector.config.discard($event)' },
-                  },
-                  {
-                    type: 'button',
-                    key: 'config-rebase',
-                    text: '保留草稿并重新校验',
-                    events: { click: 'core:inspector.config.rebase($event)' },
-                  },
-                ],
-              } as UINode,
-            ]
-          : []),
-      ],
-    };
+        : sections.flatMap(({ children }) => children);
+    const configPanel = separateForms
+      ? configContent
+      : [
+          form(
+            'inspectorConfig',
+            configContent.length ? configContent : [text('no-config', '插件后端尚未注册配置项。', 'muted')],
+            [...configFields],
+          ),
+        ];
     const diagnostics = Array.isArray(data.diagnostics)
       ? (data.diagnostics as unknown as { code: string; message: string; source: string }[])
       : [];
@@ -1525,7 +1592,7 @@ export class DeclarativeUIService {
               {
                 id: 'config',
                 label: '配置',
-                children: [configForm],
+                children: configPanel,
               },
               {
                 id: 'diagnostics',
@@ -2227,7 +2294,7 @@ export class DeclarativeUIService {
           return [configKey, typeof value === 'boolean' ? String(value) : string(value)];
         }),
       );
-      const keys = [...(instance.configFields?.values() ?? [])];
+      const keys = Object.keys(values);
       const result = await getPluginConfig().update(
         instance.pluginId,
         name.endsWith('reset') ? {} : values,

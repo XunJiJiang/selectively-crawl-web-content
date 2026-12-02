@@ -2,11 +2,13 @@ import { DeclarativeView } from './declarative-view.ts';
 import { LitElement, html, css } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
 import type { WorkbenchStore } from '../workbench/store.ts';
+import type { FramePool } from '../workbench/frames.ts';
 import type { Tab } from '../workbench/types.ts';
 /** Thin host: inspector content and data come from the core JSON template. */
 @customElement('wb-page-inspector')
 export class PageInspector extends LitElement {
   @property({ attribute: false }) accessor store!: WorkbenchStore;
+  @property({ attribute: false }) accessor pool: FramePool | undefined;
   @property({ attribute: false }) accessor tab: Tab | undefined;
   static styles = css`
     :host {
@@ -46,10 +48,12 @@ export class PageInspector extends LitElement {
       : null;
     return html`<wb-declarative-view
       .store=${this.store}
+      .pool=${this.pool}
       .pluginId=${this.tab.pluginId}
       surface="currentPage"
       viewId="currentPage"
       .tabId=${tabId}
+      .sourceTabId=${tabId}
     ></wb-declarative-view>`;
   }
 }

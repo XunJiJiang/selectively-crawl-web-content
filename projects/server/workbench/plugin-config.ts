@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { assert, getStorage, json, now, WorkbenchError, type WorkbenchStorage } from './storage.ts';
 import { workbenchEvents, type WorkbenchEvents } from './events.ts';
 import type { ConfigDefinition, ConfigSnapshot } from '../types/plugin-config.d.ts';
+import { UI_LIMITS, uiValue, type UINode } from '../../shared/declarative-ui.ts';
 
 const keySchema = z
   .string()
@@ -105,6 +106,32 @@ const definitionSchema = z
       });
     });
   });
+const configContentNode = z.looseObject({ type: z.string() });
+const configContentSchema = z
+  .strictObject({ format: z.literal('json'), version: z.literal(1), root: configContentNode })
+  .superRefine(({ root }, context) => {
+    try {
+      uiValue(root, UI_LIMITS.bytes);
+    } catch {
+      context.addIssue({ code: 'custom', message: '配置页内容必须为有限且无循环的 JSON' });
+      return;
+    }
+    const pending: unknown[] = [root];
+    let count = 0;
+    while (pending.length) {
+      const node = configContentNode.safeParse(pending.pop());
+      if (!node.success || ++count > UI_LIMITS.nodes) {
+        context.addIssue({ code: 'custom', message: '配置页 JSON 节点无效或过多' });
+        return;
+      }
+      if (node.data.type === 'tabs') {
+        context.addIssue({ code: 'custom', message: '配置页分页由核心提供，内容不可嵌套 tabs' });
+        return;
+      }
+      if (Array.isArray(node.data.children)) pending.push(...node.data.children);
+    }
+  })
+  .transform(({ root, ...content }) => ({ ...content, root: root as UINode }));
 const registrationSchema = z.union([
   definitionSchema,
   z.array(definitionSchema),
@@ -113,6 +140,7 @@ const registrationSchema = z.union([
       z.strictObject({
         label: z.string().trim().min(1).max(500),
         config: definitionSchema,
+        content: configContentSchema.optional(),
       }),
     )
     .max(32),
@@ -201,7 +229,9 @@ export class PluginConfigService {
   registerDefinitions(pluginId: string, input: unknown) {
     const parsed = registrationSchema.parse(input);
     const definitions = (Array.isArray(parsed) ? parsed : [parsed]).map((entry, order) =>
-      'config' in entry ? { ...entry.config, tab: { label: entry.label, order } } : entry,
+      'config' in entry
+        ? { ...entry.config, tab: { label: entry.label, order, content: entry.content } }
+        : entry,
     );
     return this.defineBatch(pluginId, definitions, undefined, true);
   }

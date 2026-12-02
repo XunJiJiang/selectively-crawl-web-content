@@ -1,3 +1,5 @@
+import type { UIContent } from '../../shared/declarative-ui.ts';
+
 export interface ConfigChange {
   pluginId: string;
   changedKeys: string[];
@@ -12,7 +14,7 @@ export interface ConfigSnapshot {
   revision: number;
   schemaRevision: number;
   /** A null tab marks a retired page whose definition still applies to stored values. */
-  definitions: (ConfigDefinition & { tab?: { label: string; order: number } | null })[];
+  definitions: (ConfigDefinition & { tab?: (Omit<ConfigDefinitionTab, 'config'> & { order: number }) | null })[];
   definitionSources?: Record<string, 'backend' | 'legacy-unverified'>;
 }
 /** Layout-only grouping; itemIds reference ids in the definition's authoritative items list. */
@@ -59,6 +61,8 @@ export interface ConfigDefinition {
 export interface ConfigDefinitionTab {
   label: string;
   config: ConfigDefinition;
+  /** Additional workbench JSON v1 content. Pagination is owned by the core. */
+  content?: Extract<UIContent, { format: 'json' }>;
 }
 export type ConfigDefinitions = ConfigDefinition | ConfigDefinition[] | ConfigDefinitionTab[];
 /** Persistent strings, isolated to the current plugin directory. No JSON coercion. */

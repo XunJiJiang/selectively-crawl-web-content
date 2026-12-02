@@ -65,6 +65,10 @@ const content = {
 
 `config` 不能与 `children` 或 `events` 同时声明。后端 `configuration.definitions` 也支持可选的 `label`、`description`、`footer`，用于核心配置页的分组标题、上方说明和下方说明；配置项的 control 另支持 checkbox。核心配置页继续通过“保存更改”批量提交。
 
+需要分页时，使用 `configuration.definitions: [{ label, config, content? }]`。`config` 是标准配置定义，数组顺序决定页签顺序。`content` 接受工作台 JSON v1，支持树、表单、字段校验、控制器、绑定与资源等现有能力。核心负责分页，`content` 内禁止声明 `tabs`。
+
+自定义内容附在所属页签的标准配置下方，可以使用独立表单执行插件业务操作。带自定义内容的配置面板按所属页签保存和重置标准配置，纯标准配置面板继续批量保存。插件字段名和表单名在面板内各自唯一，`config-f` 前缀及核心配置表单控制器由核心保留。前端控制器需要已打开并绑定的同插件页面，目录管理等后端控制器可独立运行。
+
 在“页面信息 → 配置”中，`configuration.definitions` 可以直接接收单个配置定义或配置定义列表，这些定义按连续分组显示。一个定义可以通过 `groups` 引用同一个 `items` 列表中的配置项 id。
 
 ```ts

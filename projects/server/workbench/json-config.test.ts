@@ -114,6 +114,113 @@ it('renders registered configuration tabs in array order and saves fields from b
   });
 });
 
+it('renders JSON content inside its config tab with a separate submit binding', async () => {
+  storage = new WorkbenchStorage(':memory:', ':memory:');
+  const config = (fixture.config = new PluginConfigService(storage));
+  const tab = {
+    label: '媒体库',
+    config: {
+      id: 'library',
+      schemaVersion: '1',
+      items: [{ id: 'sort', key: 'sort', label: '排序', control: 'text', defaultValue: 'code' }],
+    },
+    content: {
+      format: 'json',
+      version: 1,
+      root: {
+        type: 'form',
+        name: 'directory',
+        events: { submit: 'saveDirectory($for:path)' },
+        children: [
+          { type: 'input', name: 'path' },
+          { type: 'button', text: '保存目录', submit: true },
+        ],
+      },
+    },
+  };
+  config.registerDefinitions('p', [
+    { label: '播放', config: { id: 'player', schemaVersion: '1', items: [] } },
+    tab,
+  ]);
+  expect(() =>
+    config.registerDefinitions('p', [
+      {
+        ...tab,
+        content: { ...tab.content, root: { type: 'stack', children: [{ type: 'tabs' }] } },
+      },
+    ]),
+  ).toThrow(/不可嵌套 tabs/);
+
+  const invoke = vi.fn(async () => ({ hasValue: false }));
+  service = new DeclarativeUIService();
+  await service.install(
+    'p',
+    'epoch',
+    process.cwd(),
+    {
+      handlers: [{ name: 'saveDirectory', readOnly: false, reads: [], watch: false }],
+      views: [],
+      mounts: [],
+      inspector: false,
+    },
+    invoke,
+  );
+  const view = await service.create({
+    pluginId: 'p',
+    surface: 'currentPage',
+    viewId: 'current-page',
+    windowId: 'window',
+    workspaceId: 'workspace',
+    tabId: null,
+    sourceTabId: null,
+    sourceFrameEpoch: null,
+  });
+  try {
+    const flatten = (node: SafeNode): SafeNode[] => [
+      node,
+      ...(node.children ?? []).flatMap(flatten),
+    ];
+    const nodes = view.compiled.nodes.flatMap(flatten);
+    const parent = requireValue(
+      nodes.find(
+        (node) =>
+          node.attrs?.role === 'tabpanel' &&
+          node.children?.some((child) => child.attrs?.name === 'directory'),
+      ),
+    );
+    const forms = parent.children?.filter((node) => node.tag === 'form') ?? [];
+    expect(forms).toHaveLength(2);
+    const submitBindings = forms.map((form) =>
+      requireValue(
+        view.compiled.events.find((event) => event.nodeId === form.id && event.event === 'submit'),
+      ),
+    );
+    const nativeField = requireValue(submitBindings[0].capture[0]);
+    expect(submitBindings[0].capture).not.toContain('path');
+    expect(submitBindings[1].capture).toEqual(['path']);
+    const submit = (bindingId: string, fields: Record<string, string>) =>
+      service.execute(view.id, 'window', {
+        bindingId,
+        eventId: bindingId,
+        renderRevision: view.renderRevision,
+        fields,
+      });
+    await expect(submit(submitBindings[1].id, { path: '/library' })).resolves.toMatchObject({
+      status: 'succeeded',
+    });
+    expect(invoke).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'saveDirectory', args: ['/library'] }),
+    );
+    expect(config.snapshot('p').values).toEqual({});
+    await expect(submit(submitBindings[0].id, { [nativeField]: 'title' })).resolves.toMatchObject({
+      status: 'succeeded',
+    });
+    expect(config.snapshot('p').values).toEqual({ sort: 'title' });
+  } finally {
+    service.release(view.id);
+  }
+});
+
 it('binds typed settings to SQLite without handlers, normalizes values and preserves conflicting drafts', async () => {
   storage = new WorkbenchStorage(':memory:', ':memory:');
   const config = (fixture.config = new PluginConfigService(storage));

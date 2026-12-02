@@ -2463,7 +2463,7 @@ export class AppRoot extends LitElement {
                 ? tab.id
                 : null}
           ></wb-declarative-view>`
-        : html`<wb-page-inspector .store=${this.store} .tab=${tab}></wb-page-inspector>`}`;
+        : html`<wb-page-inspector .store=${this.store} .pool=${this.pool} .tab=${tab}></wb-page-inspector>`}`;
   }
   private renderTopbar() {
     const disabled = !this.store.workspace;
