@@ -1,6 +1,6 @@
 {
   "name": "scwc-terminal",
-  "version": "3.4.19",
+  "version": "3.4.20",
   "private": true,
   "type": "module",
   "scripts": {

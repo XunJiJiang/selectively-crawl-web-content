@@ -16,7 +16,9 @@ export default defineConfig({
 });
 ```
 
-Worker 构建使用独立的插件列表，因此存在前端 Worker 时同时配置 `worker.plugins`，每次返回新的实例。保留自己的 root、base、build.outDir 等业务配置。这里是 Vite 专用插件：使用 configResolved 和 Vite 解析、转译接口。
+省略 `base` 时，`scwcVite()` 从 Vite 的 `root`（默认是当前工作目录）向上查找最近的 `package.json`，以其所在目录名生成 `/web/page/plugin/<插件目录名>/`，并对目录名做 URL 编码。如果找到的是 SCWC 仓库根或其内置工作区的 `package.json`，Vite 会报错。此时应将 `root` 指向插件内的目录，或在 Vite 配置中设置 `base`，也可以传入 `--base`。核心托管构建按实际加载的插件目录生成 `base`。
+
+Worker 构建使用独立的插件列表。有前端 Worker 时，在 `worker.plugins` 中每次返回新的实例。插件仍可配置自己的 `root` 和 `build.outDir`。
 
 独立开发工程可通过本地 file 依赖或目录链接引入该包，无需发布 npm；运行本地 Vite 仍需要 Node、Vite 和 esbuild。若包被复制到核心工作区之外，使用 `scwcVite({ dependencyRoot: '/path/to/scwc' })` 显式指定已安装共享依赖的核心工作区；默认从此 Vite 包的位置解析共享包。业务私有依赖由插件提供，插件不会联网安装依赖。
 

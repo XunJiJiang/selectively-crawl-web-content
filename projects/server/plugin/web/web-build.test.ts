@@ -6,7 +6,9 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { resolveConfig } from 'vite';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import scwcVite from '@scwc/vite-plugin';
 import { buildPluginWeb, ensurePluginWeb } from './build.ts';
 import { parseWebBuildScript } from './options.ts';
 import { sharedPackageAssets } from '../../scripts/shared-package-assets.ts';
@@ -33,8 +35,8 @@ afterEach(async () => {
   vi.clearAllMocks();
 });
 
-async function fixture(experimentalDecorators?: boolean) {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'scwc-web-test-'));
+async function fixture(experimentalDecorators?: boolean, prefix = 'scwc-web-test-') {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
   roots.push(directory);
   await fs.mkdir(path.join(directory, 'web'));
   if (experimentalDecorators !== undefined) {
@@ -47,6 +49,7 @@ async function fixture(experimentalDecorators?: boolean) {
     path.join(directory, 'package.json'),
     JSON.stringify({
       type: 'module',
+      name: 'different-package-name',
       scripts: { 'build:web': 'vite build --config "vite config.ts"' },
     }),
   );
@@ -251,7 +254,7 @@ describe('plugin frontend contract', () => {
   it.each(['bundle', 'native'])(
     'uses the public Vite plugin in a standalone %s config without browser dependencies',
     async (configLoader) => {
-      const f = await fixture();
+      const f = await fixture(undefined, 'scwc web 名-');
       await fs.mkdir(path.join(f.directory, 'node_modules/@scwc'), { recursive: true });
       const linkType = process.platform === 'win32' ? 'junction' : 'dir';
       await fs.symlink(viteDirectory, path.join(f.directory, 'node_modules/vite'), linkType);
@@ -280,9 +283,41 @@ describe('plugin frontend contract', () => {
       for (const name of ['lit', 'zod', '@vscode/codicons']) {
         expect(existsSync(path.join(f.directory, 'node_modules', name))).toBe(false);
       }
+      const base = `/web/page/plugin/${encodeURIComponent(path.basename(f.directory))}/`;
+      const html = await fs.readFile(f.entry, 'utf8');
+      const script = html.match(/src="([^"]+\.js)"/)?.[1] ?? '';
+      const stylesheet = html.match(/href="([^"]+\.css)"/)?.[1] ?? '';
+      expect(new URL(script, 'http://localhost/').pathname).toContain(`${base}assets/`);
+      expect(new URL(stylesheet, 'http://localhost/').pathname).toContain(`${base}assets/`);
       await verifyBrowserOutput(f.entry);
     },
     25_000,
+  );
+
+  it('defaults the standalone dev base and preserves an explicit Vite base', async () => {
+    const f = await fixture();
+    await fs.writeFile(
+      path.join(f.directory, 'package.json'),
+      JSON.stringify({ name: 'selectively-crawl-web-content' }),
+    );
+    const config = { configFile: false as const, root: path.join(f.directory, 'web') };
+    const dev = await resolveConfig({ ...config, plugins: [scwcVite()] }, 'serve');
+    expect(dev.base).toBe(`/web/page/plugin/${path.basename(f.directory)}/`);
+    const build = await resolveConfig({ ...config, plugins: [scwcVite()], base: './' }, 'build');
+    expect(build.base).toBe('./');
+  });
+
+  it.each(['docs', 'projects/server/plugin/web'])(
+    'requires an explicit Vite base when %s resolves to an SCWC workspace package',
+    async (directory) => {
+      const root = fileURLToPath(new URL(`../../../../${directory}/`, import.meta.url));
+      const config = { configFile: false as const, root };
+      await expect(resolveConfig({ ...config, plugins: [scwcVite()] }, 'build')).rejects.toThrow(
+        '找到的是 SCWC 项目自带的 package.json',
+      );
+      const build = await resolveConfig({ ...config, plugins: [scwcVite()], base: './' }, 'build');
+      expect(build.base).toBe('./');
+    },
   );
 
   it('prefers a plugin-owned browser package and does not expose unlisted core packages', async () => {

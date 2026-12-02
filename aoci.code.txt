@@ -94,7 +94,7 @@ cli.ts[EV5T]: F:启动页面构建 | R:code:projects/server/plugin/web/build.ts,
 dependencies.ts[FV5T]: F:界定共享构建依赖 | R:code:projects/vite-plugin/dependencies.js | A:packageName,sharedBrowserPackages,sharedBuildPackages | S:浏览器包清单由公开Vite包拥有，核心只补构建工具
 host.ts[EV8S]: F:隔离执行Vite构建 | R:code:projects/server/plugin/web/build.ts,code:projects/vite-plugin/index.js | A:runWebBuild | S:物理路径校验outDir及入口，防符号链接越界；先构建临时目录，再以备份和rename替换，失败保留旧页面
 options.ts[FV6T]: F:解析受限Vite构建声明及仓库版本同步前缀 | R:code:projects/server/utils/command.ts,code:projects/scripts/sync-versions.ts | A:parseWebBuildScript,WebBuildOptions,WebBuildRequest | S:固定node ../../../scripts/sync-versions.ts &&前缀仅移除不执行；其余仅vite build白名单；绝不执行shell；配置与root相对插件目录
-web-build.test.ts[TV6L]: F:验证插件前端构建、shared自动加载及同步前缀兼容 | R:code:projects/server/plugin/web/build.ts,code:projects/server/plugin/web/options.ts,code:projects/vite-plugin/index.js | A:Vitest集成用例 | S:外部插件缺仓库同步脚本仍可由核心构建；任意命令链拒绝；无shared导入也注册组件，Worker不注入DOM；越界或失败保留旧页面
+web-build.test.ts[TV6L]: F:验证插件页面的独立Vite及核心托管构建 | R:code:projects/server/plugin/web/build.ts,code:projects/server/plugin/web/options.ts,code:projects/vite-plugin/index.js | A:Vitest集成用例 | S:独立bundle/native验证空格及中文目录的JS和CSS地址；SCWC根及核心工作区缺省base时报错，显式相对base优先，同名外部插件可推导；核心拒越界输出且失败保留旧页面；Worker不注入DOM
 
 ===/Users/xunji/Documents/Develop/selectively-crawl-web-content/projects/server/public/resources/arcofont/===
 arcofont.json[FC2L]: F:映射图标字形 | R:code:projects/server/public/resources/arcofont/index.css | A:glyphs,font_family,css_prefix_text | S:-
@@ -1026,7 +1026,7 @@ zoom-in.svg[ZU2T]: F:绘制圆框放大加号 | R:- | A:SVG图形 | S:-
 zoom-out.svg[ZU2T]: F:绘制圆框缩小减号 | R:- | A:SVG图形 | S:-
 
 ===/Users/xunji/Documents/Develop/selectively-crawl-web-content/projects/server/public/web/===
-index.html[EU5T]: F:装载生产工作台并声明页面身份 | R:code:projects/server/public/web/assets/index-itMbBdAk.js,code:projects/server/public/web/assets/index-D-iqYjNX.css,code:projects/server/public/web/assets/local-config-taNKm1cA.js | A:/web/HTML入口,app-root,scwc-app元标记 | S:绝对/web/assets路径装载入口和主题并预载本地配置分包，workbench标记供用户脚本识别核心页
+index.html[EU5T]: F:装载生产工作台并声明页面身份 | R:code:projects/server/public/web/assets/index-C75PyDA_.js,code:projects/server/public/web/assets/index-D-iqYjNX.css,code:projects/server/public/web/assets/local-config-taNKm1cA.js | A:/web/HTML入口,app-root,scwc-app元标记 | S:入口、主题和预载分包使用绝对/web/assets路径；workbench标记供用户脚本识别核心页
 
 ===/Users/xunji/Documents/Develop/selectively-crawl-web-content/projects/server/router/===
 index.ts[MN8M]: F:接入采集、工作台和带客户端版本的HTTP请求 | R:code:projects/server/router/extension-origin.ts,code:projects/server/router/user-script.ts,code:projects/server/router/version.ts | A:app,listen,/api/metadata/scrape | S:仅明确扩展路径豁免同主机检查，仍验HTTP(S) site与Bearer；CORS允许版本头并暴露通知头；采集路由显式版本门槛；响应关闭结束任务
@@ -1362,7 +1362,7 @@ browser.js[LE4T]: F:导出浏览器安全依赖 | R:code:projects/vite-plugin/in
 dependencies.d.ts[FV4T]: F:声明共享包解析面 | R:code:projects/vite-plugin/dependencies.js | A:sharedBrowserPackages,vitePluginPackageName,packageName | S:-
 dependencies.js[FV6T]: F:界定共享前端依赖 | R:code:projects/vite-plugin/index.js,code:projects/server/plugin/web/dependencies.ts | A:sharedBrowserPackages,vitePluginPackageName,packageName | S:根依赖不会自动公开；相对、绝对、井号及含协议冒号的specifier不作为包名
 index.d.ts[FV5T]: F:声明Vite集成插件 | R:code:projects/vite-plugin/index.js | A:scwcVite,ScwcViteOptions,sharedBrowserPackages | S:dependencyRoot用于缺失浏览器依赖的核心运行目录
-index.js[IV7T]: F:解析插件前端依赖并自动加载shared组件 | R:code:projects/vite-plugin/dependencies.js,code:projects/vite-plugin/browser.js,code:projects/shared/frontend.ts | A:scwcVite,default | S:仅首个同名实例生效；scwc:shared/frontend按核心锚点解析并仅注入HTML；普通白名单先本地再核心，装饰器按最近tsconfig转换
+index.js[IV7S]: F:为插件前端设置默认资源路径并解析共享依赖 | R:code:package.json,code:projects/vite-plugin/dependencies.js,code:projects/vite-plugin/browser.js,code:projects/shared/frontend.ts | A:scwcVite,default | S:缺省base才从Vite root向上定位package.json；按真实路径识别SCWC根或直属工作区清单并报错，其余按目录名编码；仅首个同名实例处理导入，白名单先本地再核心，shared仅注入HTML
 package.json[FV5T]: F:声明前端构建插件导出及共享和宿主构建依赖 | R:code:projects/vite-plugin/index.js,code:projects/shared/package.json,code:projects/scripts/sync-versions.ts | A:version,exports,peerDependencies,dependencies | S:私有ESM同时提供类型与运行入口；Vite8及esbuild为peer，shared为实际传递依赖
 tsconfig.json[FQ3T]: F:检查Vite插件JS | R:code:tsconfig.node.json | A:allowJs,checkJs,include | S:将JS及声明纳入类型检查，增量信息存node_modules临时目录
 
@@ -1492,7 +1492,7 @@ index.ts[EE5S]: F:注册模板生命周期、后端配置、v2脚本、验证通
 package.json[FE5T]: F:声明模板插件入口、Web构建和验证模式 | R:code:projects/server/plugins/template/index.ts,code:projects/scripts/sync-versions.ts | A:version,main,scripts,runtime,scwc.ui,enabled | S:内置模板随根版本，核心可解析build:web的同步前缀。非命令运行请求时限240秒以容纳探针
 tsconfig.json[FQ4T]: F:检查模板后端和构建配置类型 | R:code:projects/server/plugins/plugin-env.d.ts,code:projects/server/plugin/sdk/modules.d.ts | A:files,include,exclude,compilerOptions | S:只纳入根TS，排除web和tests；严格无输出并引用核心便携声明
 validation.ts[TE5S]: F:提供延时请求、资源、Socket和后端反馈探针 | R:code:projects/server/plugins/template/feedback-demo.ts,code:projects/server/types/plugin-process.d.ts | A:loadValidation,unloadValidation,validationApis,validationResources,validationSockets | S:浏览器中止不取消后端延时；SVG不嵌用户输入，Socket连接清理定时器
-vite.config.ts[FV5T]: F:构建模板Lit页面 | R:code:projects/server/plugins/template/web/index.html,code:projects/vite-plugin/index.js | A:defineConfig,root,base,plugins,build | S:base取实际目录名，输出web/dist；构建缓存限定在插件内
+vite.config.ts[FV5T]: F:配置Lit模板页面的源码根、缓存和产物目录 | R:code:projects/server/plugins/template/web/index.html,code:projects/vite-plugin/index.js | A:Vite配置,root,plugins,cacheDir,build | S:省略base以使用scwcVite的目录名默认值；产物为web/dist，缓存位于插件目录内
 declarative-ui.ts[AE6L]: F:注册模板事件、验证与树处理器并协调UI资源生命周期 | R:code:projects/server/plugins/template/ui-content.ts,code:projects/server/plugins/template/tree-ui.ts | A:DeclarativeDemo,registerDeclarativeDemo,unloadDeclarativeDemo,declarativeApis | S:模板与回调同事务注册；非法候选显式触发且失败保留旧内容；主侧栏可切换HTML v2，状态轮换含定尺寸HTML；先撤视图再注销处理器
 configuration.ts[AC6S]: F:定义模板多组字符串配置及受限业务读写示例 | R:code:projects/server/types/plugin-config.d.ts,code:projects/server/plugins/template/index.ts | A:configuration,loadConfiguration,unloadConfiguration,configurationApis | S:groups引用同一items；confirm为布尔字符串checkbox；API写须已读baseRevision且仅改note/memo；note异步规范化校验，卸载释放订阅
 ui-content.ts[FU5L]: F:定义模板双侧栏、配置入口、树、输入表单、状态提示与负例 | R:code:projects/server/plugins/template/tree-ui.ts,code:projects/server/plugins/template/settings-ui.ts,code:projects/server/plugins/template/declarative-ui.ts | A:ids,mainContent,auxiliaryContent,sidebarHTML,statusDefinition,negativePrograms | S:主侧栏分别演示sidebar.open和settings.open，状态菜单配置项调用后者；两侧栏共用HTML v2模板并各有返回JSON动作；固定提示同时提供宽高；非法声明只显式触发
@@ -1616,14 +1616,14 @@ tree.ts[LU8L]: F:实现三宿主共用的虚拟JSON树交互和字段适配器 |
 ===/Users/xunji/Documents/Develop/selectively-crawl-web-content/projects/server/public/web/assets/===
 index-D-iqYjNX.css[ZU4T]: F:分发工作台主题变量、树配色与全局排版 | R:code:projects/web/var.css,code:projects/web/style.css | A:全局CSS资源 | S:外层隐藏滚动，由内部容器承接；默认深色并有浅色树变量
 local-config-taNKm1cA.js[LU4T]: F:分发Lit运行时与本机启动配置加载 | R:code:projects/web/src/api/local-config.ts | A:浏览器共享ESM导出 | S:仅回环HTTP(S)页取同源配置，禁Cookie及重定向；三秒失败保留现有配置
-index-itMbBdAk.js[EU6L]: F:引导生产工作台并加载布局及其依赖分包 | R:code:projects/web/src/main.ts,code:projects/server/public/web/assets/layouts-BFdl93VL.js,code:projects/server/public/web/assets/local-config-taNKm1cA.js | A:生产Web ESM入口,布局预加载 | S:先更新并持久化本地配置再加载布局，依赖预加载错误通过vite:preloadError通知页面
-layouts-BFdl93VL.js[AU7L]: F:分发工作台根布局、声明式会话视图和插件状态提示 | R:code:projects/web/src/layouts/root.ts,code:projects/web/src/components/declarative-view.ts,code:projects/server/public/web/assets/workbench-DrHqItHk.js,code:projects/server/public/web/assets/terminal-DLnT-5wf.js | A:app-root,wb-declarative-view,wb-plugin-status | S:生产入口完成配置初始化后装载本模块，终端按需导入并共用客户端与本地配置分包
 terminal-DLnT-5wf.js[IU6M]: F:分发Web终端输入编辑、调用输出及滚动交互 | R:code:projects/web/src/components/terminal.ts,code:projects/web/src/components/command-editor.ts,code:projects/server/public/web/assets/workbench-DrHqItHk.js | A:WorkbenchTerminal,wb-terminal,reveal-command-caret | S:滚轮及指针滚动意图经捕获监听，容器消费事件前退出终端自动跟随
 workbench-DrHqItHk.js[LU7L]: F:分发工作台共享样式、组件和会话通信客户端 | R:code:projects/web/src/api/workbench.ts,code:projects/web/src/workbench/workbench.css,code:projects/server/public/web/assets/local-config-taNKm1cA.js | A:工作台共享ESM分包 | S:Socket握手只带票据，连接按代数拒收迟到事件并按最多15秒退避重连
+index-C75PyDA_.js[EU6L]: F:初始化生产工作台并动态装载布局分包 | R:code:projects/web/src/main.ts,code:projects/server/public/web/assets/layouts-Bm0gIWQ-.js,code:projects/server/public/web/assets/local-config-taNKm1cA.js,code:projects/server/public/web/assets/workbench-DrHqItHk.js | A:生产Web ESM入口,布局预加载 | S:先加载并保存本机配置再加载布局，避免首次请求持有旧Token；预加载错误通过vite:preloadError发布
+layouts-Bm0gIWQ-.js[AU7L]: F:分发工作台布局、声明式视图与插件状态交互 | R:code:projects/web/src/layouts/root.ts,code:projects/web/src/components/declarative-view.ts,code:projects/server/public/web/assets/index-C75PyDA_.js,code:projects/server/public/web/assets/workbench-DrHqItHk.js,code:projects/server/public/web/assets/terminal-DLnT-5wf.js | A:app-root,wb-declarative-view,wb-plugin-status | S:由已完成配置初始化的入口动态装载，终端另行按需导入；sidebar.open和settings.open复用辅助栏打开流程，仅后者选择设置页签
 
 ===/Users/xunji/Documents/Develop/selectively-crawl-web-content/projects/server/plugins/template/data/===
 tree-demo.json[PD5T]: F:保存模板动态树的演示节点、顺序与已接收的拖放结果 | R:code:projects/server/plugins/template/tree-ui.ts | A:version,roots,children,receipts | S:子列表以父ID键控，移动版本与幂等回执随排序原子持久化；当前演示源600项，共用于工作台及脚本
 
 ===/Users/xunji/Documents/Develop/selectively-crawl-web-content/projects/server/public/lib/===
-scwcutils.iife.mwszskmk.js[LU7S]: F:分发独立插件页与工作台嵌入页共用的浏览器SDK | R:code:projects/webutils/lib/index.ts,code:projects/webutils/lib/workbench.ts,code:projects/webutils/vite.config.ts | A:scwcutils,ready,fetch,resource,websocket,notify | S:嵌入页通过消息端口获取会话，独立页读取本机配置。创建Socket前须等待ready，pagehide释放会话，通知和可中断请求能力由同一SDK公开
+scwcutils.iife.mx5tf5tf.js[LU7S]: F:向插件页分发工作台桥接和独立页面SDK | R:code:projects/webutils/lib/index.ts,code:projects/webutils/lib/workbench.ts,code:projects/webutils/vite.config.ts | A:scwcutils,ready,fetch,resource,websocket,Notify | S:直接打开时由页面自行初始化配置，嵌入时用消息端口建立会话；请求等待ready，Socket要求调用方先等待ready；通知复用共享实现
 

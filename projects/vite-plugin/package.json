@@ -1,6 +1,6 @@
 {
   "name": "@scwc/vite-plugin",
-  "version": "3.4.19",
+  "version": "3.4.20",
   "private": true,
   "description": "SCWC plugin frontend dependency resolution and decorator transforms for Vite",
   "keywords": [
