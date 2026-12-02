@@ -546,7 +546,8 @@ await ui.handlers.register('jobs.search', {
 | --- | --- |
 | core:view.open(location, viewId) / refresh(location, viewId) | 打开本插件贡献；refresh 只刷新声明式 UI |
 | core:page.open(path) | 打开所属插件普通页面相对路径 |
-| core:settings.open() | 打开所属插件配置辅助页 |
+| core:sidebar.open() | 展开辅助侧边栏，优先显示所属插件的自定义辅助页 |
+| core:settings.open() | 打开所属插件的「页面信息」→「配置」。插件隐藏「页面信息」时静默跳过 |
 | core:tooltip.open() / pin() / close() | 操作所属状态项提示层 |
 | core:menu.open() | 打开所属已注册菜单 |
 | core:element.focus(name) | 聚焦当前实例命名组件 |

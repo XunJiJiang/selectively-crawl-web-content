@@ -1,4 +1,4 @@
-import './declarative-view.ts';
+import { DeclarativeView } from './declarative-view.ts';
 import { LitElement, html, css } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
 import type { WorkbenchStore } from '../workbench/store.ts';
@@ -26,6 +26,17 @@ export class PageInspector extends LitElement {
       color: var(--color-text-muted, #aaa);
     }
   `;
+  async openSettings(pluginId: string) {
+    await this.updateComplete;
+    if (!this.isConnected || this.tab?.kind !== 'plugin' || this.tab.pluginId !== pluginId) {
+      return;
+    }
+    const view = this.renderRoot.querySelector<DeclarativeView>('wb-declarative-view');
+    await view?.updateComplete;
+    if (view?.isConnected && view.pluginId === pluginId) {
+      view.selectJSONTab('current-page-tabs', 'config');
+    }
+  }
   render() {
     if (this.tab?.kind !== 'plugin') {
       return html`<p>选择一个插件页面查看后端属性与配置。</p>`;

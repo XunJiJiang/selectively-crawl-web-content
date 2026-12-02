@@ -480,6 +480,12 @@ export function createUIRenderer(root, emit, components) {
   });
   return {
     receive,
+    selectTab: (groupKey, tabId) => {
+      const group = [...root.querySelectorAll('[data-ui-tabs]')].find(
+        (node) => node.getAttribute('data-ui-key') === groupKey,
+      );
+      return group ? activateTab(group.getAttribute('data-ui-tabs'), tabId) : false;
+    },
     dispose: () => {
       presentation = undefined;
       observer?.disconnect();

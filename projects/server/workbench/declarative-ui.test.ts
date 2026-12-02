@@ -39,6 +39,37 @@ async function setup(program: string, invoke: (data: Record<string, unknown>) =>
   return { service, instance };
 }
 describe('handler execution and page authorization', () => {
+  it.each([false, true])('emits sidebar and settings effects according to page information visibility (%s)', async (hideCurrentPage) => {
+    const service = new DeclarativeUIService();
+    const snapshot = registry('core:sidebar.open()|core:settings.open()');
+    snapshot.views[0].surface = 'auxiliarySidebar';
+    snapshot.views[0].definition = { ...snapshot.views[0].definition, hideCurrentPage };
+    await service.install('p', 'epoch', process.cwd(), snapshot, async () => ({}));
+    const view = await service.create({
+      pluginId: 'p',
+      surface: 'auxiliarySidebar',
+      viewId: 'test',
+      windowId: 'window',
+      workspaceId: 'workspace',
+      tabId: null,
+      sourceTabId: null,
+      sourceFrameEpoch: null,
+    });
+    try {
+      const result = await service.execute(view.id, 'window', {
+        bindingId: requireValue(view.compiled.events.find((event) => event.event === 'click')).id,
+        eventId: 'click',
+        renderRevision: view.renderRevision,
+        fields: { query: '' },
+      });
+      const effects = [{ type: 'sidebar.open', args: [] }];
+      if (!hideCurrentPage) effects.push({ type: 'settings.open', args: [] });
+      expect(result).toMatchObject({ status: 'succeeded', effects });
+    } finally {
+      service.release(view.id);
+    }
+  });
+
   it.each([null, 'center'])('passes sidebar focus separately from the source and gates opening (%s)', async (focusedTabId) => {
     const service = new DeclarativeUIService();
     const snapshot = registry("save()|core:page.open('#/works',$prev)");

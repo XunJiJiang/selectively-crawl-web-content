@@ -4,7 +4,7 @@ import { WorkbenchStore } from './store.ts';
 import { addTab, internalTab, titleOf, splitGroup, groups } from './model.ts';
 import { requireValue } from '../../../shared/workbench-protocol.ts';
 import type { AppRoot } from '../layouts/root.ts';
-import type { UIContribution } from '../../../shared/declarative-ui.ts';
+import type { CompiledUI, UIContent, UIContribution } from '../../../shared/declarative-ui.ts';
 import type { Job } from './types.ts';
 import type { DeclarativeView } from '../components/declarative-view.ts';
 import type { WbContextMenu } from '../components/context-menu/wb-context-menu.ts';
@@ -413,7 +413,9 @@ describe('auxiliary sidebar header', () => {
     const sidebar = requireValue(app.store.workspace).snapshot.layout.auxiliarySidebar;
     sidebar.visible = true;
     sidebar.context = { mode: 'explicit', pluginId: 'plugin' };
-    (app as unknown as { uiContributions: UIContribution[] }).uiContributions = custom ? [{
+    const ui = app as unknown as { uiContributions: UIContribution[]; uiRegistryLoaded: boolean };
+    ui.uiRegistryLoaded = true;
+    ui.uiContributions = custom ? [{
       pluginId: 'plugin', ownerEpoch: 'epoch', surface: 'auxiliarySidebar', id: 'details',
       title: '模板详情', hideCurrentPage,
     }] : [];
@@ -456,6 +458,76 @@ describe('auxiliary sidebar header', () => {
     expect(sidebar.querySelector('.sidebar-header strong')?.textContent).toBe('页面信息');
     expect(sidebar.querySelector('.auxiliary-tabs')).toBeNull();
     expect(sidebar.querySelector('wb-page-inspector')).not.toBeNull();
+  });
+
+  function openFromPlugin(type: 'sidebar.open' | 'settings.open') {
+    app.dispatchEvent(new CustomEvent('ui-effect', { detail: { type, pluginId: 'plugin' } }));
+  }
+
+  it('opens the custom auxiliary view and can switch to the configuration tab after it loads', async () => {
+    const sidebar = await auxiliaryFixture();
+    openFromPlugin('sidebar.open');
+    await vi.waitFor(() =>
+      expect(sidebar.querySelector<DeclarativeView>('wb-declarative-view')?.viewId).toBe('details'),
+    );
+
+    const { compileUI } = await vi.importActual<{
+      compileUI(content: UIContent, options: {
+        resource(value: string): string;
+        validateCall(): void;
+      }): CompiledUI;
+    }>('../../../server/workbench/ui-compiler.ts');
+    const compiled = compileUI({
+      format: 'json',
+      version: 1,
+      root: {
+        type: 'tabs',
+        key: 'current-page-tabs',
+        tabs: [
+          { id: 'properties', label: '属性', children: [] },
+          { id: 'config', label: '配置', children: [] },
+        ],
+      },
+    }, { resource: (value) => value, validateCall: () => undefined });
+    const response = { id: 'inspector', renderRevision: 1, workspaceId: 'w', compiled };
+    let finishLoading!: () => void;
+    const loading = new Promise<typeof response>((resolve) => {
+      finishLoading = () => resolve(response);
+    });
+    const request = vi.spyOn(app.store.api, 'request').mockImplementation(async (path) =>
+      path === '/ui/instances' ? loading : {},
+    );
+    app.store.lease = { workspaceId: 'w', token: 'lease', expiresAt: Date.now() + 30000 };
+    openFromPlugin('settings.open');
+    await vi.waitFor(() => expect(request).toHaveBeenCalledWith('/ui/instances', expect.objectContaining({ surface: 'currentPage' })));
+    finishLoading();
+    const tab = (id: string) => sidebar.querySelector('wb-page-inspector')?.shadowRoot
+      ?.querySelector('wb-declarative-view')?.shadowRoot
+      ?.querySelector<HTMLButtonElement>(`[data-ui-tab-trigger="${id}"]`);
+    await vi.waitFor(() => expect(tab('config')?.getAttribute('aria-selected')).toBe('true'));
+
+    requireValue(tab('properties')).click();
+    expect(tab('properties')?.getAttribute('aria-selected')).toBe('true');
+    openFromPlugin('settings.open');
+    await vi.waitFor(() => expect(tab('config')?.getAttribute('aria-selected')).toBe('true'));
+    expect(request.mock.calls.filter(([path, body]) =>
+      path === '/ui/instances' && (body as { surface?: string }).surface === 'currentPage',
+    )).toHaveLength(1);
+  });
+
+  it('leaves the auxiliary sidebar closed when the plugin hides page information', async () => {
+    await auxiliaryFixture(true);
+    await app.command('auxiliary');
+    const layout = requireValue(app.store.workspace).snapshot.layout.auxiliarySidebar;
+    const update = vi.mocked(app.store.update);
+    update.mockClear();
+    openFromPlugin('settings.open');
+    await app.updateComplete;
+    expect(update).not.toHaveBeenCalled();
+    expect(layout.visible).toBe(false);
+    openFromPlugin('sidebar.open');
+    await vi.waitFor(() => expect(layout.visible).toBe(true));
+    expect(layout.selectedView).toEqual({ kind: 'plugin', pluginId: 'plugin', viewId: 'details' });
   });
 });
 

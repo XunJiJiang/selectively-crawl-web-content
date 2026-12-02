@@ -36,4 +36,8 @@ export function createUIRenderer(
   root: Document | ShadowRoot,
   emit: (message: UIRendererMessage) => void,
   components?: UIRendererComponents,
-): { receive(event: { data: UIRendererMessage }): void; dispose(): void };
+): {
+  receive(event: { data: UIRendererMessage }): void;
+  selectTab(groupKey: string, tabId: string): boolean;
+  dispose(): void;
+};

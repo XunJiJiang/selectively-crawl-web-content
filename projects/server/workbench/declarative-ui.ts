@@ -111,6 +111,7 @@ const effectNames = new Set([
   'view.open',
   'view.refresh',
   'page.open',
+  'sidebar.open',
   'settings.open',
   'tooltip.open',
   'tooltip.pin',
@@ -2250,6 +2251,14 @@ export class DeclarativeUIService {
       return this.run(instance, binding.program.branches, nextEvent, effects, depth + 1);
     }
     if (effectNames.has(name)) {
+      if (
+        name === 'settings.open' &&
+        this.registrations.get(instance.pluginId)?.snapshot.views.some(
+          (view) => view.surface === 'auxiliarySidebar' && view.definition.hideCurrentPage === true,
+        )
+      ) {
+        return null;
+      }
       if (name === 'page.open' && args[1] !== undefined) {
         uiAssert(typeof args[1] === 'boolean', 'UI_INVALID_VALUE_TYPE', '页面打开条件必须为布尔值');
         if (!args[1]) return null;

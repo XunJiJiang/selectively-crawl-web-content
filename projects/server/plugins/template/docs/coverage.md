@@ -157,7 +157,8 @@
 | core:view.open | 打开本插件辅助页 |
 | core:view.refresh | 刷新本插件主侧栏 |
 | core:page.open | 打开所属插件相对根路径 |
-| core:settings.open | 核心配置入口、状态菜单 |
+| core:sidebar.open | 打开辅助侧边栏 |
+| core:settings.open | 打开插件配置、状态菜单。隐藏页面信息时静默跳过 |
 | core:tooltip.open | 状态项 click |
 | core:tooltip.pin | JSON/HTML 提示层“固定” |
 | core:tooltip.close | JSON/HTML 关闭与菜单关闭 |

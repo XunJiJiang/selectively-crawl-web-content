@@ -62,6 +62,7 @@ export class DeclarativeView extends LitElement {
   @state() private accessor error = '';
   @state() private accessor instance: ViewState | undefined;
   private directRenderer?: ReturnType<typeof createUIRenderer>;
+  private pendingTab?: { context: string; groupKey: string; tabId: string };
   private port?: MessagePort;
   private uiNonce = crypto.randomUUID();
   private generation = 0;
@@ -142,6 +143,7 @@ export class DeclarativeView extends LitElement {
   disconnectedCallback() {
     this.generation++;
     this.valueGeneration++;
+    this.pendingTab = undefined;
     this.opening = false;
     this.openingContext = undefined;
     this.reopenAfterOpening = false;
@@ -344,6 +346,25 @@ export class DeclarativeView extends LitElement {
     if (this.instance && this.frameReady) {
       this.awaitingInitialFields = true;
       this.send('init', { ...this.instance, surface: this.surface });
+      const pending = this.pendingTab;
+      this.pendingTab = undefined;
+      if (pending?.context === this.tabSelectionContext()) {
+        this.directRenderer?.selectTab(pending.groupKey, pending.tabId);
+      }
+    }
+  }
+  private tabSelectionContext() {
+    return JSON.stringify([
+      this.store.workspace?.workspaceId,
+      this.pluginId,
+      this.surface,
+      this.viewId,
+      this.tabId,
+    ]);
+  }
+  selectJSONTab(groupKey: string, tabId: string) {
+    if (!this.directRenderer?.selectTab(groupKey, tabId)) {
+      this.pendingTab = { context: this.tabSelectionContext(), groupKey, tabId };
     }
   }
   private send(method: string, payload: unknown) {

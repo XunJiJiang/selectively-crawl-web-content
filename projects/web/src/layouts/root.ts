@@ -33,7 +33,7 @@ import { styleMap } from 'lit/directives/style-map.js';
 import { live } from 'lit/directives/live.js';
 import '../components/icon.ts';
 import '../components/internal-page.ts';
-import '../components/page-inspector.ts';
+import { PageInspector } from '../components/page-inspector.ts';
 import '../components/context-menu/wb-context-menu.ts';
 import style from '../workbench/workbench.css?raw';
 import { WorkbenchStore } from '../workbench/store.ts';
@@ -1202,30 +1202,7 @@ export class AppRoot extends LitElement {
       return;
     }
     if (id === 'pluginConfig') {
-      const plugin = args as CatalogItem;
-      this.uiExplicitExpired = false;
-      const custom = this.uiContributions.find(
-        (v) => v.pluginId === plugin.pluginId && v.surface === 'auxiliarySidebar',
-      );
-      const url = new URL(
-        plugin.ui.entryUrl ?? `/web/page/plugin/${encodeURIComponent(plugin.pluginId)}/`,
-        location.origin,
-      );
-      this.inspectedTab = newPluginTab(plugin.pluginId, plugin.title, url.href, {
-        installationId: this.store.bootstrap?.installationId ?? '',
-        pluginId: plugin.pluginId,
-        path: '/',
-        search: '',
-        hash: '',
-      });
-      await this.store.update((s) => {
-        s.layout.auxiliarySidebar.context = { mode: 'explicit', pluginId: plugin.pluginId };
-        s.layout.auxiliarySidebar.selectedView = custom
-          ? { kind: 'plugin', pluginId: custom.pluginId, viewId: custom.id }
-          : { kind: 'core', viewId: 'currentPage' };
-        this.revealSidebar(s, 'auxiliarySidebar');
-      });
-      return;
+      return this.openPluginAuxiliary(args as CatalogItem);
     }
     if (id === 'enablePlugin') {
       return this.store.pluginAction((args as CatalogItem).pluginId, 'enable');
@@ -2259,30 +2236,60 @@ export class AppRoot extends LitElement {
   private uiEffect = (event: Event) => {
     this.act(() => this.applyUIEffect(event));
   };
+  private async openPluginAuxiliary(
+    plugin: CatalogItem,
+    sourceTabId?: string | null,
+    settings = false,
+  ) {
+    const custom = this.uiContributions.find(
+      (view) => view.pluginId === plugin.pluginId && view.surface === 'auxiliarySidebar',
+    );
+    if (settings && custom?.hideCurrentPage) {
+      return;
+    }
+    const follow = Boolean(sourceTabId && this.current?.id === sourceTabId);
+    this.uiExplicitExpired = false;
+    if (follow) {
+      this.inspectedTab = undefined;
+    } else {
+      const url = new URL(
+        plugin.ui.entryUrl ?? `/web/page/plugin/${encodeURIComponent(plugin.pluginId)}/`,
+        location.origin,
+      );
+      this.inspectedTab = newPluginTab(plugin.pluginId, plugin.title, url.href, {
+        installationId: this.store.bootstrap?.installationId ?? '',
+        pluginId: plugin.pluginId,
+        path: '/',
+        search: '',
+        hash: '',
+      });
+    }
+    this.focusedOnly = false;
+    await this.store.update((s) => {
+      s.layout.auxiliarySidebar.context = follow
+        ? { mode: 'follow' }
+        : { mode: 'explicit', pluginId: plugin.pluginId };
+      s.layout.auxiliarySidebar.selectedView =
+        custom && !settings
+          ? { kind: 'plugin', pluginId: custom.pluginId, viewId: custom.id }
+          : { kind: 'core', viewId: 'currentPage' };
+      this.revealSidebar(s, 'auxiliarySidebar');
+    });
+    if (settings) {
+      await this.updateComplete;
+      await this.renderRoot.querySelector<PageInspector>('wb-page-inspector')?.openSettings(plugin.pluginId);
+    }
+  }
   private async applyUIEffect(event: Event) {
     const effect = (
       event as CustomEvent<ClientEffect & { pluginId: string; sourceTabId?: string | null }>
     ).detail;
-    if (effect.type === 'settings.open') {
+    if (effect.type === 'sidebar.open' || effect.type === 'settings.open') {
       const plugin = this.store.catalog.find((p) => p.pluginId === effect.pluginId);
       if (plugin) {
-        if (effect.sourceTabId && this.current?.id === effect.sourceTabId) {
-          this.inspectedTab = undefined;
-          this.uiExplicitExpired = false;
-          const custom = this.uiContributions.find(
-            (v) => v.pluginId === plugin.pluginId && v.surface === 'auxiliarySidebar',
-          );
-          await this.store.update((s) => {
-            s.layout.auxiliarySidebar.context = { mode: 'follow' };
-            s.layout.auxiliarySidebar.selectedView = custom
-              ? { kind: 'plugin', pluginId: custom.pluginId, viewId: custom.id }
-              : { kind: 'core', viewId: 'currentPage' };
-            this.revealSidebar(s, 'auxiliarySidebar');
-          });
-        } else {
-          await this.command('pluginConfig', plugin);
-        }
+        await this.openPluginAuxiliary(plugin, effect.sourceTabId, effect.type === 'settings.open');
       }
+      return;
     }
     if (effect.type === 'page.open') {
       await this.openPlugin(
