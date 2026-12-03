@@ -797,12 +797,22 @@ export class FramePool extends EventTarget {
   refresh(id: string) {
     this.hibernated.delete(id);
     const r = this.runtimes.get(id);
-    if (r) {
-      this.invalidate(r);
-      r.frame.contentWindow?.location.replace(r.url);
-    } else {
+    if (!r) {
       this.wake(id);
+      return;
     }
+    this.invalidate(r);
+    try {
+      const page = r.frame.contentWindow;
+      if (page && page.location.href !== 'about:blank') {
+        // Replacing the current hash URL can leave the existing document in place.
+        page.location.reload();
+        return;
+      }
+    } catch {
+      // A cross-origin document cannot be reloaded by the workbench.
+    }
+    r.frame.src = r.url;
   }
   stop(id: string) {
     const r = this.runtimes.get(id);
