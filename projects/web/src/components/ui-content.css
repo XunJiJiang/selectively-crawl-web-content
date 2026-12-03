@@ -78,6 +78,10 @@
 }
 .ui-select-field { display: none !important; }
 .ui-select::part(control) { border-radius: 8px; }
+.ui-setting > .ui-setting-control:has(> .ui-tree-host) { flex: 1 1 100%; }
+.ui-setting-control > .ui-tree-host { flex: 1; }
+.ui-setting:has(> .ui-setting-control > .ui-tree-host)
+  > .ui-setting-copy:has(> .ui-setting-label:only-child:empty) { display: none; }
 .ui-root[data-surface='statusBar'] #content {
   padding: 0;
   gap: 0;
