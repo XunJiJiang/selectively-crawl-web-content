@@ -417,6 +417,54 @@ it('reports a same-document route change when a router bypasses the SDK', async 
   expect(command).toHaveBeenCalledTimes(1);
 });
 
+it('reloads the current plugin document at its hash route without replacing the iframe', () => {
+  const { pool, tab, command } = fixture();
+  const runtime = requireValue(pool.runtimes.get(tab.id));
+  const url = new URL('/web/page/plugin/p/?view=detail#section', location.origin).href;
+  tab.url = runtime.url = url;
+  runtime.state = 'ready';
+  const epoch = runtime.epoch;
+  const close = vi.fn();
+  runtime.port = { close } as unknown as InstancePort;
+  const reload = vi.fn();
+  vi.spyOn(runtime.frame, 'contentWindow', 'get').mockReturnValue({
+    location: { href: url, reload, replace: vi.fn() },
+    postMessage: vi.fn(),
+  } as unknown as Window);
+  const src = runtime.frame.src;
+
+  pool.refresh(tab.id);
+
+  expect(reload).toHaveBeenCalledOnce();
+  expect(close).toHaveBeenCalledOnce();
+  expect(runtime.epoch).not.toBe(epoch);
+  expect(runtime.state).toBe('navigating');
+  expect(pool.runtimes.get(tab.id)).toBe(runtime);
+  expect(runtime.frame.src).toBe(src);
+  runtime.frame.dispatchEvent(new Event('load'));
+  expect(runtime.state).toBe('document-loaded');
+  expect(runtime.url).toBe(url);
+  expect(command).not.toHaveBeenCalled();
+});
+
+it('navigates the iframe back to the plugin when its current document is cross-origin', () => {
+  const { pool, tab } = fixture();
+  const runtime = requireValue(pool.runtimes.get(tab.id));
+  runtime.url = tab.url + '?view=detail#section';
+  vi.spyOn(runtime.frame, 'contentWindow', 'get').mockReturnValue({
+    location: {
+      get href(): string {
+        throw new DOMException('Cross-origin document', 'SecurityError');
+      },
+    },
+  } as unknown as Window);
+
+  pool.refresh(tab.id);
+
+  expect(runtime.frame.src).toBe(runtime.url);
+  expect(runtime.state).toBe('navigating');
+});
+
 it('clips plugin frames to the group, center and application viewports and hides zero-width centers', () => {
   vi.useFakeTimers();
   const { pool, tab, root } = fixture();
