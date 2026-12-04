@@ -7,6 +7,7 @@ import {
 } from '../../../shared/declarative-ui.ts';
 import { validateUIRules } from '../../../shared/ui-validation.ts';
 import { TreeDataStore } from '../../../shared/tree-model.ts';
+import { TREE_LIMITS } from '../../../shared/tree.ts';
 
 const tags = new Set([
   'div',
@@ -118,6 +119,18 @@ export function validateJSONModel(model: CompiledUI) {
       '树描述无效',
     );
     treeNames.add(tree.name);
+    if (tree.toolbar !== undefined) {
+      uiAssert(
+        Array.isArray(tree.toolbar) && tree.toolbar.length <= TREE_LIMITS.toolbar,
+        'TREE_INVALID_DATA',
+        '工具栏最多支持四个按钮',
+      );
+      for (const { icon } of tree.toolbar) {
+        if (icon.kind === 'asset') {
+          validateJSONAttribute('src', icon.path);
+        }
+      }
+    }
     new TreeDataStore(tree.dataEpoch, tree.nodes).checkQuota();
     const icons = tree.nodes ? [...tree.nodes] : [];
     while (icons.length) {

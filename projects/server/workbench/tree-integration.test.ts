@@ -7,7 +7,7 @@ import { ScriptUIRuntime } from '../user-script/ui.ts';
 import { TreeDemoProvider, treeDemoContent } from '../plugins/template/tree-ui.ts';
 import type { ScriptConfigV2, ScriptContext } from '../../shared/script-ui.ts';
 import type { UIValue, UIWireRegistry } from '../../shared/declarative-ui.ts';
-import type { TreeRequest } from '../../shared/tree.ts';
+import type { TreeRequest, TreeWireEvent, UITreeNode } from '../../shared/tree.ts';
 
 const context: ScriptContext = {
   version: 'v2',
@@ -107,6 +107,84 @@ it('retains an unchanged script tree cache on refresh and retires the old instan
       context,
     ),
   ).rejects.toThrow('注册已变化');
+});
+it('runs a toolbar controller pipeline after script tree loading and refresh', async () => {
+  const treeNode: UITreeNode = {
+    type: 'tree',
+    name: 'files',
+    label: 'Files',
+    selectionMode: 'none',
+    loadChildren: 'children()',
+    toolbar: [{ id: 'refresh', events: { click: 'capture($for:query,$tree)|finish($prev)' } }],
+  };
+  const config: ScriptConfigV2 = {
+    version: 'v2',
+    title: 'Tree',
+    content: {
+      format: 'json',
+      version: 1,
+      root: { type: 'stack', children: [{ type: 'input', name: 'query' }, treeNode] },
+    },
+    handlers: {
+      children: { readOnly: true, run: () => ({ items: [], version: '1', nextCursor: null }) },
+      capture: { run: (query, tree) => ({ query, tree }) },
+      finish: { run: (value) => value },
+    },
+  };
+  const runtime = new ScriptUIRuntime();
+  const first = await runtime.render(config, context);
+  const firstTree = uiRequired(first.compiled.trees)[0];
+  const loaded = await runtime.event(
+    {
+      version: 'v2',
+      instanceId: first.instanceId,
+      eventId: 'load-roots',
+      bindingId: '$tree',
+      readOnly: true,
+      fields: {},
+      treeRequest: {
+        instanceId: first.instanceId,
+        renderRevision: 1,
+        treeId: firstTree.treeId,
+        dataEpoch: firstTree.dataEpoch,
+        requestId: 'roots',
+        kind: 'children',
+        parentId: null,
+        generation: 1,
+        cursor: null,
+      },
+    },
+    context,
+  );
+  expect(loaded.treeResponse?.patch?.lists).toBeDefined();
+  const second = await runtime.render(config, { ...context, previousInstanceId: first.instanceId });
+  const { treeId, dataEpoch, toolbar } = uiRequired(second.compiled.trees)[0];
+  expect(dataEpoch).toBe(firstTree.dataEpoch);
+  expect(toolbar).toEqual(firstTree.toolbar);
+  const tree: TreeWireEvent = {
+    treeId,
+    dataEpoch,
+    type: 'toolbar',
+    actionId: 'refresh',
+    nodeId: null,
+    selectedIds: [],
+    focusedId: null,
+    reason: 'keyboard',
+  };
+  const body = {
+    version: 'v2' as const,
+    instanceId: second.instanceId,
+    eventId: 'toolbar',
+    bindingId: uiRequired(toolbar?.[0].bindingId),
+    fields: { query: { value: 'draft', editSequence: 1 } },
+    tree,
+  };
+  await expect(runtime.event(body, context)).resolves.toMatchObject({
+    result: { query: 'draft', tree: { actionId: 'refresh', nodeId: null, selectedIds: [] } },
+  });
+  await expect(
+    runtime.event({ ...body, tree: { ...tree, actionId: 'collapseAll' } }, context),
+  ).rejects.toThrow('工具栏操作不可用');
 });
 it('runs the template provider through real script compilation, root paging, custom actions, selection and field reads', async () => {
   const handlers = new TreeDemoProvider().handlers();

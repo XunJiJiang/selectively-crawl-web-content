@@ -234,6 +234,63 @@ it('isolates each tree item group from its toolbar and from other trees', () => 
   expect(rows.group).not.toBe(toolbar[0].group);
   expect(rows.group).not.toBe(otherRows.group);
 });
+it('renders configured toolbar buttons in order and dispatches replacement clicks', async () => {
+  vi.useFakeTimers();
+  const { tree, host, event } = fixture({
+    value: ['a'],
+    toolbar: [
+      { id: 'collapseAll', tooltip: 'Collapse branches' },
+      {
+        id: 'refresh',
+        icon: { kind: 'builtin', name: 'export' },
+        tooltip: 'Export selection',
+        events: { click: 'exportSelection($tree)' },
+      },
+    ],
+  });
+  const buttons = [...host.querySelectorAll<HTMLButtonElement>('.tree-toolbar button')];
+  expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual([
+    'Collapse branches',
+    'Export selection',
+  ]);
+  const [collapse, exportSelection] = buttons;
+  expect(exportSelection.querySelector('wb-icon')?.getAttribute('name')).toBe('export');
+  const tooltip = exportSelection.nextElementSibling as SCWCTooltip;
+  exportSelection.dispatchEvent(new MouseEvent('mouseenter'));
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(tooltip.hidden).toBe(false);
+  expect(tooltip.text).toBe('Export selection');
+  exportSelection.dispatchEvent(new MouseEvent('click', { detail: 1, ctrlKey: true }));
+  expect(event).toHaveBeenCalledExactlyOnceWith(
+    tree.definition.toolbar?.[1].bindingId,
+    expect.objectContaining({
+      type: 'toolbar',
+      actionId: 'refresh',
+      nodeId: null,
+      selectedIds: ['a'],
+      reason: 'pointer',
+    }),
+    expect.objectContaining({ ctrl: true }),
+  );
+  collapse.click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(tree.state.expandedIds.size).toBe(0);
+  host.setAttribute('disabled', '');
+  tree.update();
+  expect(exportSelection.disabled).toBe(true);
+  exportSelection.dispatchEvent(new MouseEvent('click'));
+  expect(event).toHaveBeenCalledTimes(1);
+  const hidden = fixture({ toolbar: [] });
+  expect(hidden.host.querySelectorAll('.tree-toolbar button')).toHaveLength(0);
+  expect(hidden.host.querySelector('.tree-title')?.textContent).toBe('Files');
+});
+it('rejects oversized toolbars and duplicate or incomplete button definitions', () => {
+  expect(() => fixture({ toolbar: Array.from({ length: 5 }, () => ({ id: 'search' })) })).toThrow(
+    '最多支持四个按钮',
+  );
+  expect(() => fixture({ toolbar: [{ id: 'search' }, { id: 'search' }] })).toThrow('ID 重复');
+  expect(() => fixture({ toolbar: [{ id: 'export' }] })).toThrow('需要图标和非空提示');
+});
 it('shows remote hit paths independently and restores the previous expansion and focus', async () => {
   const { tree, host } = fixture(
     { search: { visible: true, debounce: 0, controller: 'search($tree)' } },

@@ -7,7 +7,9 @@ import {
 } from '../../declarative-ui.ts';
 import {
   TREE_LIMITS,
+  TREE_TOOLBAR_DEFAULTS,
   type CompiledTree,
+  type CompiledTreeToolbarButton,
   type TreeCommand,
   type TreeFieldAdapter,
   type TreeRequest,
@@ -128,26 +130,42 @@ export class JSONTree implements TreeFieldAdapter {
     title.className = 'tree-title';
     title.textContent = definition.label;
     toolbar.append(title);
-    const button = (label: string, icon: string, run: () => void) => {
+    const builtinActions = new Map<string, () => void>([
+      ['search', () => this.openSearch()],
+      ['refresh', () => void this.command({ type: 'refresh', parentId: null })],
+      ['expandAll', () => void this.command({ type: 'expandAll' })],
+      ['collapseAll', () => void this.command({ type: 'collapseAll' })],
+    ]);
+    const buttons: CompiledTreeToolbarButton[] =
+      definition.toolbar ??
+      Object.entries(TREE_TOOLBAR_DEFAULTS).map(([id, defaults]) => ({
+        id,
+        ...defaults,
+      }));
+    for (const button of buttons) {
+      if (button.id === 'search' && !button.bindingId && options.search === false) {
+        continue;
+      }
       const element = document.createElement('button');
       element.type = 'button';
-      element.setAttribute('aria-label', label);
-      const glyph = document.createElement('wb-icon');
-      glyph.setAttribute('name', icon);
-      element.append(glyph);
-      element.addEventListener('click', run);
+      element.setAttribute('aria-label', button.tooltip);
+      element.append(this.icon(button.icon));
+      this.listen(element, 'click', (event) => {
+        if (this.disposed || this.options.disabled) {
+          return;
+        }
+        if (button.bindingId) {
+          const click = event as MouseEvent;
+          this.notify('toolbar', null, click, click.detail ? 'pointer' : 'keyboard', button.id);
+        } else {
+          builtinActions.get(button.id)?.();
+        }
+      });
       toolbar.append(element);
       this.tooltipCleanups.push(
-        attachTooltip(element, () => label, { group: `${this.prefix}toolbar` }),
+        attachTooltip(element, () => button.tooltip, { group: `${this.prefix}toolbar` }),
       );
-      return element;
-    };
-    if (options.search !== false) {
-      button('查找 (Ctrl/Cmd+F)', 'search', () => this.openSearch());
     }
-    button('刷新树', 'refresh', () => void this.command({ type: 'refresh', parentId: null }));
-    button('展开已加载分支', 'expand-all', () => void this.command({ type: 'expandAll' }));
-    button('全部收起', 'collapse-all', () => void this.command({ type: 'collapseAll' }));
     this.search = document.createElement('input');
     this.search.className = 'tree-search';
     this.search.type = 'search';
@@ -839,13 +857,18 @@ export class JSONTree implements TreeFieldAdapter {
     actionId?: string,
   ) {
     const item = nodeId ? this.data.nodes.get(nodeId)?.item : undefined;
-    const binding =
-      type === 'action'
-        ? this.rowCache
-            .get(uiRequired(nodeId))
-            ?.view?.actions?.find((action) => action.id === actionId)?.bindingId
-        : (item?.bindings?.[type as keyof NonNullable<typeof item.bindings>] ??
-          this.definition.defaults[type]);
+    let binding: string | undefined;
+    if (type === 'toolbar') {
+      binding = this.definition.toolbar?.find((button) => button.id === actionId)?.bindingId;
+    } else if (type === 'action') {
+      binding = this.rowCache
+        .get(uiRequired(nodeId))
+        ?.view?.actions?.find((action) => action.id === actionId)?.bindingId;
+    } else {
+      binding =
+        item?.bindings?.[type as keyof NonNullable<typeof item.bindings>] ??
+        this.definition.defaults[type];
+    }
     this.bridge.event(
       binding ?? '$state',
       {

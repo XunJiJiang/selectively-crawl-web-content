@@ -1,4 +1,5 @@
 import {
+  hasOwn,
   uiRequired,
   uiAssert,
   uiControlName,
@@ -10,6 +11,7 @@ import {
 import { parseProgram, walkArgument } from './ui-expressions.ts';
 import {
   TREE_LIMITS,
+  TREE_TOOLBAR_DEFAULTS,
   type CompiledTree,
   type TreeItem,
   type TreeRowPart,
@@ -259,6 +261,7 @@ export function compileTree(node: UITreeNode, options: TreeCompileOptions): Comp
     'indent',
     'indentGuides',
     'expandOn',
+    'toolbar',
     'search',
     'dragDrop',
     'virtual',
@@ -347,6 +350,7 @@ export function compileTree(node: UITreeNode, options: TreeCompileOptions): Comp
     resolvePath,
     events,
     nodeEvents,
+    toolbar,
     type: _type,
     ...settings
   } = node;
@@ -363,6 +367,43 @@ export function compileTree(node: UITreeNode, options: TreeCompileOptions): Comp
     bindings: [],
     defaults: {},
   };
+  if (toolbar !== undefined) {
+    uiAssert(
+      Array.isArray(toolbar) && toolbar.length <= TREE_LIMITS.toolbar,
+      'TREE_INVALID_DATA',
+      '工具栏最多支持四个按钮',
+    );
+    const ids = new Set<string>();
+    tree.toolbar = toolbar.map((button) => {
+      object(button);
+      keys(button, ['id', 'icon', 'tooltip', 'events']);
+      uiControlName(button.id);
+      uiAssert(!ids.has(button.id), 'TREE_INVALID_DATA', '工具栏按钮 ID 重复');
+      ids.add(button.id);
+      const defaults = hasOwn(TREE_TOOLBAR_DEFAULTS, button.id)
+        ? TREE_TOOLBAR_DEFAULTS[button.id as keyof typeof TREE_TOOLBAR_DEFAULTS]
+        : undefined;
+      const icon = button.icon === undefined ? defaults?.icon : treeIcon(button.icon, options);
+      const tooltip = button.tooltip === undefined ? defaults?.tooltip : button.tooltip;
+      uiAssert(
+        icon && typeof tooltip === 'string' && tooltip.trim(),
+        'TREE_INVALID_DATA',
+        '工具栏按钮需要图标和非空提示',
+      );
+      uiAssert(
+        defaults || button.events !== undefined,
+        'TREE_INVALID_DATA',
+        '自定义工具栏按钮需要 events.click',
+      );
+      const compiled = { id: button.id, icon, tooltip };
+      if (button.events === undefined) {
+        return compiled;
+      }
+      object(button.events);
+      keys(button.events, ['click']);
+      return { ...compiled, bindingId: compileTreeProgram(button.events.click, tree, options) };
+    });
+  }
   for (const [key, text] of Object.entries({
     children: loadChildren,
     render: renderNode,

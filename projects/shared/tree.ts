@@ -18,6 +18,24 @@ export type TreeNodeEventName =
   | 'focus'
   | 'blur';
 export type TreeEventName = 'change' | 'expand' | 'collapse' | 'filter' | 'drop' | 'loadError';
+export interface TreeToolbarButton {
+  id: string;
+  icon?: IconRef;
+  tooltip?: string;
+  events?: { click: string };
+}
+export interface CompiledTreeToolbarButton {
+  id: string;
+  icon: IconRef;
+  tooltip: string;
+  bindingId?: string;
+}
+export const TREE_TOOLBAR_DEFAULTS = {
+  search: { icon: { kind: 'builtin', name: 'search' }, tooltip: '查找 (Ctrl/Cmd+F)' },
+  refresh: { icon: { kind: 'builtin', name: 'refresh' }, tooltip: '刷新树' },
+  expandAll: { icon: { kind: 'builtin', name: 'expand-all' }, tooltip: '展开已加载分支' },
+  collapseAll: { icon: { kind: 'builtin', name: 'collapse-all' }, tooltip: '全部收起' },
+} as const satisfies Record<string, Pick<CompiledTreeToolbarButton, 'icon' | 'tooltip'>>;
 export interface TreeItem {
   id: TreeId;
   label: string;
@@ -55,6 +73,7 @@ export interface UITreeNode extends UINode {
   indent?: number;
   indentGuides?: 'none' | 'onHover' | 'always';
   expandOn?: 'click' | 'doubleClick' | 'twistie';
+  toolbar?: TreeToolbarButton[];
   search?:
     | false
     | {
@@ -165,6 +184,7 @@ export interface CompiledTree {
     | 'for'
   >;
   nodes?: TreeItem[];
+  toolbar?: CompiledTreeToolbarButton[];
   controllers: Partial<Record<'children' | 'render' | 'search' | 'path' | 'move', CallNode>>;
   bindings: UIEventBinding[];
   defaults: Partial<Record<TreeNodeEventName | TreeEventName, string>>;
@@ -208,7 +228,7 @@ export interface TreeWireEvent {
   treeId: string;
   dataEpoch: string;
   nodeId: string | null;
-  type: TreeNodeEventName | TreeEventName | 'action';
+  type: TreeNodeEventName | TreeEventName | 'action' | 'toolbar';
   selectedIds: string[];
   focusedId: string | null;
   actionId?: string;
@@ -294,5 +314,6 @@ export const TREE_LIMITS = {
   instanceConcurrent: 8,
   parts: 32,
   actions: 4,
+  toolbar: 4,
   programs: 512,
 };

@@ -183,6 +183,11 @@ export class TreeSession {
   }
   private pruneBindings() {
     const used = new Set(Object.values(this.definition.defaults));
+    for (const button of this.definition.toolbar ?? []) {
+      if (button.bindingId) {
+        used.add(button.bindingId);
+      }
+    }
     for (const store of [this.store, this.projected]) {
       for (const record of store.nodes.values()) {
         for (const id of Object.values(record.item.bindings ?? {})) {
@@ -296,7 +301,10 @@ export class TreeSession {
     uiAssert(!snapshot?.disabled, 'TREE_DISABLED', '节点已禁用');
     const item = input.nodeId === null ? undefined : data.nodes.get(input.nodeId)?.item;
     let expected: string | undefined;
-    if (input.type === 'action') {
+    if (input.type === 'toolbar') {
+      expected = this.definition.toolbar?.find((button) => button.id === input.actionId)?.bindingId;
+      uiAssert(input.nodeId === null && expected, 'TREE_STALE_BINDING', '工具栏操作不可用');
+    } else if (input.type === 'action') {
       const row = input.nodeId ? this.rows.get(input.nodeId) : undefined;
       uiAssert(
         row && row.revision === data.nodes.get(uiRequired(input.nodeId))?.nodeRevision,
@@ -1178,6 +1186,7 @@ export class TreeSessions {
         // Binding identities and ASTs belong to the retained session.
         tree.bindings = session.definition.bindings;
         tree.defaults = session.definition.defaults;
+        tree.toolbar = session.definition.toolbar;
         tree.nodes = session.definition.nodes;
         session.definition.hostNodeId = tree.hostNodeId;
         for (const binding of tree.bindings) {
