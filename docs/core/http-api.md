@@ -1,27 +1,24 @@
-# SCWC Server 核心接口
+# SCWC 核心 HTTP 接口
 
-> 核对日期：2026-10-18。范围为 `projects/server` 核心提供的 HTTP、静态页面及 WebSocket 承载契约。
-> 不记录 `projects/server/plugins/` 内任何具体插件的业务接口、私有资源或消息格式。`projects/server/plugin/`（单数）是核心基础设施，本文只说明其通用挂载边界。
+本文覆盖核心提供的采集、脚本与扩展、站点配置同步、页面发现以及 HTTP 和 WebSocket 挂载边界。插件私有路由由插件自身记录。
 
-本文以源码当前行为为准；终端 IPC 单独见 [终端与服务数据交互](./终端与服务数据交互.md)，存储见 [核心数据流与存储](./核心数据流与存储.md)。
-
-新增 `/web/api/workbench` 的目录/Job、工作区/租约、收藏/关闭历史、配置、页面授权、快照、Web终端、通知与事件接入，完整字段和示例见 **[Web 后端接口](Web后端接口.md)**。该前缀采用精确同源管理鉴权与1MiB JSON限制，不适用下文旧接口的 site/hostname 规则；页面 grant 也可受限调用本插件 API。配置库位置与表结构见[数据库](数据库.md)。
+管理工作台使用独立的精确同源规则及 1 MiB JSON 上限，详见[工作台 HTTP 与事件接口](../workbench/http-api.md)。终端 IPC 见[独立终端](../terminal/terminal.md)，核心持久化见[核心数据流与存储](data-and-storage.md)。
 
 ## 1. 地址、通用鉴权与响应
 
 ### 1.1 基础地址
 
-默认访问地址为 `http://localhost:3200`。`PORT`/`--port` 指定起始端口，`PORT_SEARCH_RANGE`/`--port-range` 指定最大递增偏移，默认最多向后查找 20 个端口。仅端口占用会尝试下一端口；应使用启动日志、终端 `ready.port` 或本机启动配置返回的实际端口。
+默认访问地址为 `http://localhost:3200`。`PORT` / `--port` 指定起始端口。生产模式端口占用时按 `PORT_SEARCH_RANGE` / `--port-range` 递增，开发模式固定端口。使用启动日志、终端 `ready.port` 或本机启动配置返回的实际端口。
 
 JSON 请求使用 `Content-Type: application/json`，Express JSON 解析上限为 `100mb`。插件调用还受 16 MiB IPC 单消息限制，不能把 HTTP 上限理解为插件可处理的载荷上限。
 
 ### 1.2 普通接口鉴权
 
-`/api/*` 和 `/web/api/*` 请求必须满足：
+采集、脚本和常规页面发现请求使用以下校验。
 
 1. 查询参数 `site` 存在，通常为 `encodeURIComponent(window.location.href)`。
 2. 至少有 `Origin` 或 `Referer`；两者都有时使用 `Origin` 做普通鉴权比较。
-3. 所选来源与查询 `site` 的 URL **hostname 相同**。此处不比较协议或端口，不是严格的同源检查。
+3. `site` 为 HTTP 或 HTTPS URL。普通请求比较来源与 `site` 的 hostname；核心识别的浏览器扩展来源在允许的接口上使用扩展来源校验。
 4. 服务启用 token 时，携带 `Authorization: Bearer <TOKEN>`。
 
 未配置或空的 `TOKEN` 会生成随机 UUID；环境值为字面字符串 `null` 时才关闭 token 校验。关闭后仍执行来源与 `site` 检查。不要将真实 token 写入文档或提交的示例。
@@ -34,7 +31,7 @@ JSON 请求使用 `Content-Type: application/json`，Express JSON 解析上限�
 
 `GET /web` 及 `/web/*` 除 `/web/api` 与其子路径外跳过上述通用检查；`/web/local-config` 有独立严格校验，WebSocket 也有独立握手校验。
 
-普通 CORS 中间件返回 `Access-Control-Allow-Origin: *`，公布方法 `GET,POST,OPTIONS` 和请求头 `Content-Type, Authorization`；`OPTIONS` 返回 200。CORS 放行不代替鉴权。
+普通 CORS 中间件公布 `GET,POST,OPTIONS`、`Content-Type`、`Authorization` 和 `X-SCWC-Version`，暴露 `X-SCWC-Version-Notice`。用户脚本和扩展携带客户端版本头，版本门槛按路由维护。版本通知的处理见[客户端与插件配置](../plugins/configuration.md)。
 
 ### 1.3 当前存在两类 JSON 响应
 
@@ -53,11 +50,14 @@ JSON 请求使用 `Content-Type: application/json`，Express JSON 解析上限�
 | 方法 | 路径 | 用途 | 鉴权 |
 | --- | --- | --- | --- |
 | POST | `/api/metadata/scrape` | 分派页面采集数据 | 普通鉴权 |
-| GET | `/api/plugin/config` | 返回站点匹配的浏览器控件 | 普通鉴权 |
-| POST | `/api/plugin/toggle` | 触发一个浏览器控件 | 普通鉴权 |
+| GET / POST | `/api/plugin/config` | 返回站点匹配的 v1 控件或 v2 声明式内容 | 普通鉴权，扩展使用 POST |
+| POST | `/api/plugin/toggle` | 触发一个 v1 浏览器控件 | 普通鉴权 |
+| POST | `/api/plugin/event` | 分派 v2 声明式事件、验证或树操作 | 普通鉴权 |
+| POST | `/api/userscript/config/sync` | 同步站点快照并获取配置与通知订阅票据 | 普通鉴权及站点/快照绑定 |
 | GET | `/web/api/pages` | 获取已加载插件的页面目录 | 普通鉴权 |
 | GET | `/web/api/safeId/:pluginDir` | 获取当前加载实例的 safeId | 普通鉴权 |
 | GET | `/web/local-config` | 获取本机同源启动配置 | 独立校验 |
+| GET | `/web/userscript/scwc.user.js`、`/web/browser-extension/install/:ticket` | 提供脚本产物或带票据的扩展安装页 | 对应发放流程 |
 
 `/api/plugin/config`、`/api/plugin/toggle` 虽然名称包含 plugin，但路由、校验与分派由核心实现，属于本接口文档范围。具体插件动态注册的业务路径不在此枚举。
 
@@ -303,13 +303,21 @@ WebSocket 需要查询 `site` 和来源头 hostname 匹配，启用 token 时通
 
 浏览器工具库在插件页面同源地址上拼接这些 URL：API 自动加 Bearer，resource URL 不携带核心 token，WebSocket 用查询 token。工具库不会自动给媒体 URL 生成业务票据，也不会在插件重载后自动更新旧 safeId。
 
-## 10. 源码定位
+## 10. 声明式 v2 与站点配置同步
+
+`/api/plugin/config` 同时服务 v1 和 v2。`activeIds` 是当前有效插件，`updatedIds` 是本次重新提供配置的插件。客户端根据这两组身份保留仍有效的缓存并更新有变化的插件。v2 条目带 `content` 和实例身份，执行端以实例、站点和插件代次校验后续事件。`/api/plugin/event` 的事件请求形状见共享 `ScriptUIEvent`，过期实例或协议不匹配时应重新读取插件配置。
+
+`POST /api/userscript/config/sync?site=<URL>` 的 body 包含 `snapshot`，可附 `watch: true` 和 `notificationCursor`。服务端按网站 origin 校验并合并快照，返回 `snapshot`、通知批次和可选 `ticket`。用 `/api/userscript/config/events?ticket=<票据>` 建立 WebSocket 后可收到 `config.changed` 或 `notification`。票据有效期 30 秒，绑定 `Origin` 并一次性消费。插件绑定的全局键沿用核心配置权威值，扩展同步保留核心侧浮窗数据。
+
+协议、请求与存储见[插件配置](../plugins/configuration.md)、[v2 事件类型](../../projects/shared/script-ui.ts)和[网站同步路由](../../projects/server/router/user-script.ts)。
+
+## 11. 源码定位
 
 | 内容 | 实现 |
 | --- | --- |
-| 通用鉴权、采集 | [router/index.ts](../projects/server/router/index.ts)、[url.ts](../projects/server/utils/url.ts)、[匹配规则](../projects/server/router/utils/index.ts) |
-| 浏览器控件 | [router/plugin.ts](../projects/server/router/plugin.ts)、[共享控件类型](../projects/shared/types/plugin.d.ts) |
-| 页面发现与动态路由 | [web/api/index.ts](../projects/server/router/web/api/index.ts)、[web/api/load.ts](../projects/server/router/web/api/load.ts) |
-| 启动配置与静态页面 | [local-config.ts](../projects/server/router/web/local-config.ts)、[web/index.ts](../projects/server/router/web/index.ts)、[page/index.ts](../projects/server/router/web/page/index.ts) |
-| WebSocket 与资源传输 | [websocket.ts](../projects/server/router/web/websocket.ts)、[resource.ts](../projects/server/plugin/process/resource.ts) |
-| 浏览器调用方 | [crawl.ts](../projects/user-script/src/api/crawl.ts)、[plugins.ts](../projects/user-script/src/api/plugins.ts)、[Web 启动配置](../projects/web/src/api/local-config.ts)、[webutils fetch](../projects/webutils/lib/utils/fetch.ts) |
+| 通用鉴权、采集 | [router/index.ts](../../projects/server/router/index.ts)、[url.ts](../../projects/server/utils/url.ts)、[匹配规则](../../projects/server/router/utils/index.ts) |
+| 浏览器控件 | [router/plugin.ts](../../projects/server/router/plugin.ts)、[共享控件类型](../../projects/shared/types/plugin.d.ts) |
+| 页面发现与动态路由 | [web/api/index.ts](../../projects/server/router/web/api/index.ts)、[web/api/load.ts](../../projects/server/router/web/api/load.ts) |
+| 启动配置与静态页面 | [local-config.ts](../../projects/server/router/web/local-config.ts)、[web/index.ts](../../projects/server/router/web/index.ts)、[page/index.ts](../../projects/server/router/web/page/index.ts) |
+| WebSocket 与资源传输 | [websocket.ts](../../projects/server/router/web/websocket.ts)、[resource.ts](../../projects/server/plugin/process/resource.ts) |
+| 浏览器调用方 | [crawl.ts](../../projects/user-script/src/api/crawl.ts)、[plugins.ts](../../projects/user-script/src/api/plugins.ts)、[Web 启动配置](../../projects/web/src/api/local-config.ts)、[webutils fetch](../../projects/webutils/lib/utils/fetch.ts) |

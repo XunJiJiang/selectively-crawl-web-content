@@ -1,5 +1,7 @@
 # 模板插件完整最小接入实现提示词
 
+> 历史任务档案。正文保留当时的实施上下文。现行用法见[插件声明式 UI](../plugins/declarative-ui.md)和[模板插件覆盖表](../../projects/server/plugins/template/docs/coverage.md)。
+
 将以下正文完整复制到新对话中执行。本文是后续实现任务，不表示下列所有示例已经完成。接口清单依据当前工作区源码整理；执行时须再次核对实时源码与类型，不能把设计稿或本文中的示例当作已经可用的实现。
 
 ---
@@ -27,7 +29,7 @@ TypeError: e.page.register is not a function
 
 | 范围 | 文件 |
 | --- | --- |
-| 使用说明与设计 | `docs/插件声明式UI使用说明.md`、`docs/插件声明式UI与事件管道设计.md` |
+| 使用说明与设计 | [插件声明式 UI](../plugins/declarative-ui.md)、[工作台架构](../workbench/architecture.md) |
 | 共享 API、节点、处理器、事件与内容类型 | `projects/shared/declarative-ui.ts` |
 | 表达式与参数语法 | `projects/shared/ui-expressions.ts` |
 | 服务端处理器、配置基线、属性投影、监听与资源 | `projects/server/workbench/declarative-ui.ts` |

@@ -1,6 +1,6 @@
 # Web 插件工作台
 
-采用 Lit 构建的 SCWC 前端。视觉规范见 [Web UI 详细设计](../../docs/Web%20UI%20详细设计.md)，运行方式、状态与 SDK 边界见 [Web 前端接入](../../docs/Web前端接入.md)。
+采用 Lit 构建的 SCWC 前端。视觉规范见 [Web 界面开发规范](../../docs/web/README.md)，运行方式和 SDK 边界见[工作台运行与页面 SDK](../../docs/workbench/page-sdk.md)，状态模型见[工作台架构](../../docs/workbench/architecture.md)。
 
 ```sh
 # 仓库根运行 Vite 和核心，然后打开核心实际打印的 /web/ 地址

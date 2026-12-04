@@ -1,16 +1,18 @@
-# 脚本、扩展版本和插件配置
+# 客户端与插件配置
+
+用户脚本和扩展按站点取得插件表单。工作台由核心承载配置页，插件后端提供持久值、定义和校验。本文覆盖两个入口各自的协议和配置行为。页面贡献和事件表达式见[插件声明式 UI](declarative-ui.md)。
 
 根目录 `package.json.version` 是产品版本的唯一来源。所有 `package.json` 构建命令先执行 `projects/scripts/sync-versions.ts`，递归同步 `projects` 下工作区项目（含浏览器扩展）的包版本。`projects/server/plugins` 与 `projects/terminal/plugins` 的业务插件保留独立版本；三个内置特例 `projects/server/plugins/template`、`projects/terminal/plugins/template`、`projects/terminal/plugins/scwc` 随根版本同步，没有 version 时自动补齐。依赖、构建产物、隐藏目录及目录链接不参与同步。也可在根目录执行 `bun run sync:versions` 单独同步，版本一致时不重写文件。
 
 油猴脚本和浏览器扩展在构建时读取**根目录** `package.json.version`，通过 `X-SCWC-Version` 请求头发送给核心。脚本安装元数据、扩展清单和 ZIP 名仍读取各自包版本，构建前同步保证它们与根版本一致。Web 与核心一起发布，不发送此请求头。没有版本头的既有 Web/旧客户端请求保持原入口行为；新增客户端均发送版本头。
 
-每条 HTTP 路由通过 `routeVersion('3.2.0')` 固定其最低客户端版本，路由辅助函数的每次调用也显式记录版本。路由发生协议变更时更新该字面量，同时更新 `projects/server/router/version.ts` 的 `LATEST_ROUTE_VERSION`。比较采用语义化版本：等于或高于最新版本正常返回；客户端低于最新版本但达到路由要求时保留业务数据并返回 `version.status = "warning"`；低于路由要求时返回 HTTP 426，业务处理器不执行。无效版本返回 HTTP 400。版本信息同时放在 URL 编码的 `X-SCWC-Version-Notice` 响应头中。
+HTTP 路由通过 `routeVersion(minimumVersion)` 声明最低客户端版本。服务端全局提示以 `projects/server/router/version.ts` 的 `LATEST_ROUTE_VERSION` 为准。比较采用语义化版本。客户端低于全局版本且达到路由门槛时保留业务数据并返回 `version.status = "warning"`。低于路由门槛时返回 HTTP 426，无效版本返回 HTTP 400。版本信息同时放在 URL 编码的 `X-SCWC-Version-Notice` 响应头中。
 
 警告首次出现时显示，可选择“当前版本不再提示”；选择按当前客户端版本和服务端最新路由版本保存。再次升级客户端或服务端要求变化时重新提示。错误不能通过该选项隐藏。
 
 ## 配置协议
 
-`pluginConfig.scripts.version` **未声明时是 v1**，v1 的 `controls` 和通道触发方式继续保留。JSON 配置必须显式声明 `version: 'v2'`，其 `content` 使用与侧边栏、状态栏 tooltip 相同的 `{ format: 'json', version: 1, root }`。外层 v2 是脚本配置协议版本，内层 `version: 1` 是现有 JSON 内容格式版本。
+`pluginConfig.scripts.version` 省略时使用 v1 的 `controls` 和通道触发方式。声明式配置显式设为 `'v2'` 并提供 `content` 与 `handlers`。JSON 使用 `{ format: 'json', version: 1, root }`，HTML 使用 `{ format: 'html', version: 2, html }`，内容可由站点工厂动态返回。HTML 支持受控标签、局部 CSS 与事件，使用[脚本 HTML 策略](../../projects/shared/script-html-policy.ts)。
 
 配置响应的 `compatibleVersions` 和每个插件携带以下范围：
 
@@ -18,7 +20,7 @@
 { "v1": "0.0.1-3.1.29", "v2": "3.2.0-*" }
 ```
 
-这些范围标识配置所属的客户端协议代际，边界包含端点，`*` 没有上限。当前 3.2.0 客户端在支持 v2 的同时继续保留 v1 渲染器，因此仍可渲染旧插件返回的 v1 配置。未知或已移除的配置代际停止渲染，显示所需范围、当前客户端版本，并建议升级插件。旧核心未发送范围时使用已知代际范围兼容。
+边界包含端点，`*` 表示没有上限。v1 渲染器继续兼容旧插件。普通 JSON v2 从 `3.2.0` 开始支持，带 JSON 树的插件要求 `3.4.0` 或以上，HTML v2 要求 `3.4.14` 或以上。核心可按插件返回更精确的兼容范围，客户端在不兼容时显示所需版本。发布版本与路由最低版本分别维护。
 
 ## v2 示例
 
@@ -64,7 +66,7 @@ pluginConfig: {
 
 事件语法沿用现有受限表达式，包括 `$event`、`$for:字段`、`$prev`、管道及分支。只有控件事件的顶层调用步骤可以省略括号，例如 `click: 'save'` 等同于 `save($event)`；`save()` 为零参数调用。模板、嵌套实参及验证器调用必须显式带括号，例如 `${load()}`；`${load}` 和 `save(load)` 会报错。模板只能调用声明了 `readOnly: true` 的后端处理器；脚本配置不支持 `ui:` 前端处理器及自定义 `watch:` 订阅；核心配置绑定的 watch 由核心按现有取值协议轮询。可用的计算处理器为 `core:string.trim/concat/lower/upper`、`core:json.parse/stringify`、`core:number.parse/add/multiply`、`core:boolean.parse`、`core:not`、`core:equal`、`core:default` 和 `core:value.read`。处理器可返回原有 notification 对象供客户端显示。
 
-## 输入限制与验证器（仍为 v2）
+## 输入限制与验证器
 
 Web 主/辅助侧边栏、底部状态栏提示内容、油猴脚本和浏览器扩展共用以下 JSON 控件配置，外层脚本协议仍为 `v2`，`content.version` 仍为 `1`。
 
@@ -143,4 +145,83 @@ const definition = {
 
 ## JSON 树
 
-插件 JSON 视图可以使用 [`docs/json-tree.md`](json-tree.md) 中的 `type: "tree"`。树的读取、自定义行、搜索和移动控制器都必须通过 `ui.handlers.register` 注册；节点 ID 必须稳定且唯一，不能使用数组下标。脚本和扩展沿用 v2 后端处理器通道，工作台还可以使用已有来源页能力。树选择值进入现有字段快照、编辑序号、`$for` 和 `core:value.read/write`，不通过隐藏 option 模拟多选。
+插件 JSON 视图可以使用 [JSON 树](json-tree.md) 中的 `type: "tree"`。树的读取、自定义行、搜索和移动控制器通过插件处理器注册。节点 ID 必须稳定且唯一。脚本和扩展使用 v2 后端处理器通道，工作台还可绑定来源页处理器。树选择值进入字段快照、编辑序号、`$for` 和 `core:value.read/write`。
+
+## 工作台设置行
+
+主侧栏、辅助侧栏和状态栏提示可直接通过 JSON `setting` 自动绑定后端配置。工作台的自动绑定使用插件全局配置。常见设置可以共用下面的布局。
+
+```ts
+const content = {
+  format: 'json',
+  version: 1,
+  root: {
+    type: 'group',
+    label: '常规',
+    description: '控制任务的默认行为。',
+    children: [
+      {
+        type: 'setting',
+        label: '启用功能',
+        config: 'general.enabled',
+        valueType: 'boolean',
+        defaultValue: 'false',
+      },
+      {
+        type: 'setting',
+        label: '并发数量',
+        config: 'general.concurrency',
+        valueType: 'integer',
+        min: 1,
+        max: 10,
+        defaultValue: '3',
+      },
+    ],
+  },
+} satisfies UIContent;
+```
+
+读取顺序为后端覆盖值、后端定义的默认值、设置行的 `defaultValue`。原生变更时自动保存，带 `validator` 的文本、密码、数字和多行控件在失焦完成验证后保存。后端仍做规则、规范化和只读检查。后端变更会同步到已打开的视图，正在编辑的草稿保持自身的基线，同键并发写入返回冲突并保留草稿。
+
+需要自定义交互时，可省略 `config` 并在 `children` 中放一个配置了 `events` 的控件。工作台可用 `watch:core:config.bound.read(key, field, fallback)` 配合 `core:config.bound.write(key, field, value)` 实现显式绑定。样式见[设置分组样式](../web/components.md)，示例见[模板设置](../../projects/server/plugins/template/settings-ui.ts)。
+
+## 配置分组与页签
+
+插件配置面板使用 `configuration.definitions`。单个定义或平铺数组显示为连续分组。每个定义含 `id`、`schemaVersion` 与 `items`，可附 `label`、`description`、`footer` 和 `groups`。组的 `itemIds` 引用当前定义的 `items[].id`，每项最多归一组，未归组项独立显示。定义 ID 和组 ID 在各自作用域内唯一。
+
+```ts
+const general = {
+  id: 'general',
+  schemaVersion: '1',
+  label: '常规',
+  groups: [{ id: 'tasks', label: '任务', itemIds: ['limit'] }],
+  items: [
+    { id: 'limit', key: 'general.limit', label: '数量上限', control: 'number', defaultValue: '3' },
+  ],
+};
+```
+
+分页用 `definitions: [{ label, config, content? }]`。数组顺序决定页签排列，一个条目直接展示。每个 `config` 仍是完整配置定义。可选 `content` 接受工作台 JSON v1，并显示在所属标签的标准配置下方。它支持树、表单、校验、控制器、绑定和受控资源，页签由核心提供，因此该内容不能再声明 `tabs`。
+
+切换页签保留草稿。纯标准面板批量保存和重置，含自定义内容的面板按所属页签保存和重置标准配置。插件字段名与表单名在面板内各自唯一，`config-f` 前缀及核心配置控制器由核心保留。来源页处理器需要已打开并绑定的同插件页面，后端处理器可独立运行。
+
+## 插件后端配置对象
+
+`onLoad(logger, context)` 的 `context.config` 按插件目录绑定，可在后续回调内使用。`get/list` 读取配置，`set/update` 写入字符串，`delete/reset` 删除覆盖并恢复默认值。`subscribe` 返回注销函数。一次写入可以传 `baseRevision`，工作台写入也会校验定义版本。
+
+```ts
+export default {
+  onRequest() {},
+  async onLoad(logger, { config }) {
+    const snapshot = await config.list();
+    await config.update({ 'global.pageSize': '60' }, { baseRevision: snapshot.revision });
+    config.subscribe((change) => logger.info(change.revision, change.changedKeys));
+  },
+} satisfies SCWC.IPluginHandler;
+```
+
+插件可同时导出 `configuration`，由核心在 `onLoad` 前注册定义。`normalize(values)` 返回同一组键的字符串值，`validate(values)` 返回 `true` 或错误文本。`onChange` 与 `config.subscribe` 使用同一种变更事件，通常选一种订阅。加载器负责卸载时回收所有者的订阅。
+
+旧页面配置写入与 `page-required` 校验票据已移除。旧来源无法确认的定义需由插件后端重新声明，校验可迁到 `declarative` 或 `backend-required`。普通 Web 插件页通过 `scwcutils.config.get/subscribe` 读配置，需要写入时由插件自己的业务接口调用后端控制器。
+
+类型与实现见[配置类型](../../projects/server/types/plugin-config.d.ts)、[配置服务](../../projects/server/workbench/plugin-config.ts)和[脚本 v2 协议](../../projects/shared/script-ui.ts)。

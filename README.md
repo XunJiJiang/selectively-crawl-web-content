@@ -1,5 +1,7 @@
 # Selectively Crawl Web Content
 
+核心部署、接口、工作台、插件与终端开发说明见[项目文档](docs/README.md)。
+
 ## 简介
 
 用于选择性抓取网页内容, 由前端油猴脚本 (Lit/TypeScript) 和 Node 服务端 (Express) 组成. 支持在任意网页上通过悬浮窗选择、管理、抓取页面元素内容, 并将结果上传到本地服务器

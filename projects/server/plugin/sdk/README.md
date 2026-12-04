@@ -15,7 +15,7 @@ import type { AxiosRequestConfig, FileTypeResult } from 'scwc:deps';
 
 纯 JS 依赖合并进宿主 bundle。SQLite 原生包、Trash 的系统工具及传递依赖作为 SEA assets 保留原目录，在核心私有临时目录释放；不会安装到业务插件目录。二进制使用构建目标的平台和运行时版本。释放资源在 Unix 上保留权限。
 
-外置 Node 运行时发行包将同一套资源放在部署目录的 runtime/，通过 start.cjs 启动，要求用户提供匹配平台/架构的 Node >=25；无需安装共享包或 Vite。部署与三系统构建命令见 [核心部署](../../../../docs/核心部署.md)。
+外置 Node 运行时发行包将同一套资源放在部署目录的 runtime/，通过 start.cjs 启动，要求用户提供匹配平台/架构的 Node >=25；无需安装共享包或 Vite。部署与三系统构建命令见 [核心部署](../../../../docs/core/deployment.md)。
 
 ## 插件 Worker 与 RPC
 
@@ -49,7 +49,7 @@ const worker = createPluginWorker(new URL('./worker.ts', import.meta.url), {
 - 版本统一由根 package.json 和 bun.lock 决定。兼容升级通常无需改导出名称或声明中的版本：安装更新后原包类型自动随之更新，再执行类型检查、核心/插件回归和 build:core:bundled-node。已有页面产物包含旧依赖，需 plugin build-web 或 CLI 重新构建。
 - 主版本或导出方式变化时，核对默认/命名导出、子路径、类型泛型、浏览器导出条件、Vite 插件兼容性、原生 ABI/平台和资源路径；必要时更新 SDK 适配与受影响插件。新增/删除导出要同步运行时和声明，保留兼容别名或明确升级契约，避免直接破坏已发布插件。
 - 移除依赖前检查 SDK 导出、前端/构建白名单、插件源码及打包外置列表；不要只从根 package.json 删除仍被插件使用的共享包。插件要求不同版本时提供自己的私有依赖。
-- 验证范围包括源码与压缩 bundle、真实 SEA、外部目录、类型和 Worker；浏览器变更还需构建插件页面。最后同步 docs/map.md、SDK/构建文档与插件开发规范。
+- 验证范围包括源码与压缩 bundle、真实 SEA、外部目录、类型和 Worker；浏览器变更还需构建插件页面。改动影响受管理对象时，按仓库约定维护 AOCI，并同步受影响的 SDK、构建与插件开发说明。
 
 Vitest 使用 server/vitest.config.ts 中的别名分别映射到 dependencies.ts 与 runtime.ts；这是测试解析配置，不替代原生 Node 钩子验证。
 

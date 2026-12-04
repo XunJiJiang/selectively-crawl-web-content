@@ -1,7 +1,13 @@
-# SCWC 终端与服务数据交互
+# SCWC 独立终端与核心 IPC
+
+## 使用入口与窗口模型
+
+从仓库运行预设命令或启动内置、外置 Node 发行包时，可使用独立多窗口终端。另开终端调用 `node projects/server/index.ts` 或在发行包传 `--no-terminal` 时使用核心逐行命令模式。启动方式见[核心部署](../core/deployment.md)，键位与扩展作者契约见[终端使用说明](../../projects/terminal/README.md)。
+
+独立终端管理命令窗口、公共输出、底栏全局命令和确认输入。它保存窗口草稿、历史、滚动位置和冲突偏好。核心与终端重启/退出由父终端协调，正常核心重启保留终端窗口。Web 工作台也提供[浏览器终端](../workbench/architecture.md#web-终端与反馈)，运行状态保存在核心工作台库。
 
 > 核对日期：2026-10-18。描述 `projects/terminal` 与它启动的核心服务、终端插件宿主，以及核心插件宿主之间的现有数据契约。
-> 不包含 `projects/server/plugins/` 内各插件的私有接口。HTTP 接口见 [Server 核心接口](./Server核心接口.md)，存储全貌见 [核心数据流与存储](./核心数据流与存储.md)。
+> HTTP 接口见[核心 HTTP 接口](../core/http-api.md)，持久化边界见[核心数据流与存储](../core/data-and-storage.md)。
 
 ## 1. 进程拓扑与职责
 
@@ -184,7 +190,7 @@ type CompletionResult = {
 };
 ```
 
-浅层参数查询有 60ms 防抖；深层参数通过 400ms 内双 Tab 触发。服务返回当前层候选，终端负责筛选与预览。多行显式续行先合并成执行/补全文本，再把替换范围映射回编辑原文。插件命令冲突添加前缀时，终端插件加载器还会还原宿主命令名并回映结果偏移。
+浅层参数查询有 60 ms 防抖，深层参数支持双 Tab。服务返回当前层候选，终端负责筛选、预览与替换范围。逗号分隔的多值参数携带已输入值和当前片段，可按位置继续补全。多行显式续行先合并成执行或补全文本，再把替换范围映射回原文。插件命令发生别名冲突时，加载器还原宿主命令名及结果偏移。
 
 补全 RPC 使用 `timeout=0` 和 AbortSignal。输入变化、切换窗口、清单变化、执行或断连使旧请求失效；终端发 `completion.cancel({ id })` 取消对应服务请求，并核对输入版本/原文后才应用结果。只拒绝本地 Promise 不足以取消远端候选工作。
 
@@ -208,7 +214,7 @@ type CompletionResult = {
 | 宿主 → 终端 event | `output` / `task` | 带身份输出，或单条任务快照 |
 | 宿主 → 终端 event | `input.cancel` / `completeCore.cancel` | 按 id 取消输入或下游补全 |
 
-`invokeCore` 会在父调用中保留一个任务句柄，直到核心子命令完成。父命令不能因为转发 RPC 已受理就提前结束。终端插件执行及 invokeCore 桥接当前使用 24 小时 RPC 期限；它们与无期限的输入、补全不同。
+`invokeCore` 在父调用中等待核心子命令真正完成，插件宿主侧的这次转发依然有 24 小时 RPC 期限。终端直接调用插件命令的执行 RPC 使用 `timeout=0`。输入和补全也使用 `timeout=0` 并通过各自的取消消息结束等待。
 
 核心插件宿主另用 v2 信封（没有 v1 顶层 sessionId），通过 initialize、命令/采集/控件/API/资源调用及日志、通知、任务事件与核心通信。真实文件和 socket 留在核心，函数和业务内部状态留在宿主；这是传输与隔离边界，不代表终端拥有具体插件业务接口。
 
@@ -247,6 +253,7 @@ type CompletionResult = {
   activeId,
   globalDraft,
   globalHistory,
+  commandHistory,
   pluginPreferences,
   transparentBackground,
   windows: [/* 输出窗口、命令窗口及其显示/编辑状态 */]
@@ -265,11 +272,11 @@ dirty 状态每秒串行保存一次，退出再次保存；先写 token 临时�
 
 | 关注点 | 源码 | 现有测试 |
 | --- | --- | --- |
-| 信封、会话、队列 | [protocol.ts](../projects/terminal/protocol.ts)、[peer.ts](../projects/terminal/peer.ts) | [peer.test.ts](../projects/terminal/peer.test.ts) |
-| 启动与核心桥接 | [core.ts](../projects/terminal/core.ts)、[ipc.ts](../projects/server/command/ipc.ts)、[server/index.ts](../projects/server/index.ts) | [controller.test.ts](../projects/terminal/controller.test.ts) |
-| 任务与输入 | [tasks.ts](../projects/server/common/tasks.ts)、[interaction.ts](../projects/server/common/interaction.ts) | [tasks.test.ts](../projects/server/common/tasks.test.ts)、[interaction.test.ts](../projects/server/common/interaction.test.ts) |
-| 补全与多行映射 | [controller.ts](../projects/terminal/controller.ts)、[command-text.ts](../projects/terminal/command-text.ts) | [completion.test.ts](../projects/terminal/completion.test.ts)、[multiline.test.ts](../projects/terminal/multiline.test.ts) |
-| 终端插件桥接 | [load.ts](../projects/terminal/plugin/load.ts)、[host.ts](../projects/terminal/plugin/host.ts) | [global.test.ts](../projects/terminal/plugin/global.test.ts)、[conflicts.test.ts](../projects/terminal/plugin/conflicts.test.ts) |
-| 文件状态与恢复 | [storage.ts](../projects/terminal/storage.ts)、[index.ts](../projects/terminal/index.ts) | [storage.test.ts](../projects/terminal/storage.test.ts) |
+| 信封、会话、队列 | [protocol.ts](../../projects/terminal/protocol.ts)、[peer.ts](../../projects/terminal/peer.ts) | [peer.test.ts](../../projects/terminal/peer.test.ts) |
+| 启动与核心桥接 | [core.ts](../../projects/terminal/core.ts)、[ipc.ts](../../projects/server/command/ipc.ts)、[server/index.ts](../../projects/server/index.ts) | [controller.test.ts](../../projects/terminal/controller.test.ts) |
+| 任务与输入 | [tasks.ts](../../projects/server/common/tasks.ts)、[interaction.ts](../../projects/server/common/interaction.ts) | [tasks.test.ts](../../projects/server/common/tasks.test.ts)、[interaction.test.ts](../../projects/server/common/interaction.test.ts) |
+| 补全与多行映射 | [controller.ts](../../projects/terminal/controller.ts)、[command-text.ts](../../projects/terminal/command-text.ts) | [completion.test.ts](../../projects/terminal/completion.test.ts)、[multiline.test.ts](../../projects/terminal/multiline.test.ts) |
+| 终端插件桥接 | [load.ts](../../projects/terminal/plugin/load.ts)、[host.ts](../../projects/terminal/plugin/host.ts) | [global.test.ts](../../projects/terminal/plugin/global.test.ts)、[conflicts.test.ts](../../projects/terminal/plugin/conflicts.test.ts) |
+| 文件状态与恢复 | [storage.ts](../../projects/terminal/storage.ts)、[index.ts](../../projects/terminal/index.ts) | [storage.test.ts](../../projects/terminal/storage.test.ts) |
 
 这些是后续修改协议时的验证入口；本文的源码核对不表示已经执行上述测试或验证了当前运行实例。

@@ -1,8 +1,8 @@
-# Web 工作台后端接入
+# 工作台 HTTP 与事件接口
 
-实施日期：2026-10-18。本文描述已实现的服务端合同；工作台 UI 与浏览器 SDK 已接入，运行与前端能力边界见[Web 前端接入](Web前端接入.md)；整体合同见[设计](Web插件工作台技术契约.md)。
+本文覆盖 `/web/api/workbench` 下的核心管理和会话接口。页面能力与开发入口见[页面 SDK](page-sdk.md)，身份与生命周期见[工作台架构](architecture.md)。
 
-源码入口：[HTTP](../projects/server/router/web/workbench/index.ts)、[WebSocket](../projects/server/router/web/workbench/websocket.ts)、[业务服务](../projects/server/workbench/runtime.ts)、[数据库](数据库.md)。旧 `/web/api/pages`、safeId 和插件业务 API 保持兼容。
+源码入口见 [HTTP](../../projects/server/router/web/workbench/index.ts)、[WebSocket](../../projects/server/router/web/workbench/websocket.ts)、[业务服务](../../projects/server/workbench/runtime.ts)与[核心存储](../core/data-and-storage.md)。页面发现和插件业务挂载见[核心 HTTP 接口](../core/http-api.md)。
 
 ## 1. 地址、身份与错误
 
@@ -18,7 +18,8 @@ JSON 上限 1MiB，PNG 独立上传上限 2MiB。成功响应 `{success:true,mes
 | 403 | unauthorized / grant_scope / page_owner | 重新连接或重新签发页面授权 |
 | 404 | not_found | 目标已不存在 |
 | 409 | revision_conflict / lease_conflict / schema_conflict | 读取当前快照、重新合并和校验；revision 冲突 data 含当前值 |
-| 409 | backend_unavailable / page_validation_required | 等待插件宿主/原页面可用 |
+| 409 | backend_unavailable | 等待插件后端可用后重新操作 |
+| 410 | page_configuration_removed | 由插件后端提供配置定义与校验 |
 | 409 | idempotency_conflict / stale_execution / stale_boot | 不复用幂等键或旧执行按钮 |
 | 409 | quota_exceeded / snapshot_referenced | 清理无引用数据或保留草稿，不能假报保存成功 |
 | 429 | rate_limited | 降低通知速率 |
@@ -34,25 +35,27 @@ JSON 上限 1MiB，PNG 独立上传上限 2MiB。成功响应 `{success:true,mes
 | GET `/plugins` | 完整扫描目录投影，含禁用、失败、坏包、无 UI 项；支持 ETag/304；不导入禁用插件，不返回绝对路径或 handler |
 | POST `/plugins/rescan` | `{idempotencyKey}` → 202 Job |
 | POST `/plugins/:id/actions` | `{action,idempotencyKey}` → 202 Job；action 为 enable/disable/once-disable/reload/build-ui |
+| GET `/jobs` | 当前可见任务列表 |
 | GET `/jobs/:id` | Job 的 status、phase、revision、最多 500 条带 seq 的日志、error |
 | POST `/jobs/:id/cancel` | `{baseRevision}`；排队任务可取消，已运行时仅构建可取消 |
 | POST `/url/resolve` | `{url,pluginId?}` → canonical URL、pluginId、持久 locator；仅解析本核心插件地址，不抓取外部地址 |
 
 同插件操作串行；CLI 构建也参与同一锁。构建仍全局串行，同一插件的工作台构建共享 Job；取消是显式取消共享任务，关掉订阅页不取消任务。Job 状态 queued/running/succeeded/failed/cancelling/cancelled；核心重启将未完成 Job 标为 failed，不自动重跑。幂等收据保留 7 天。
 
-展示标题依次为导出 title、scwc.ui.title、导出 name、包 name、目录名；描述依次为导出 description、scwc.ui.description、包 description。运行时元数据停止后仅在包与入口指纹相符时使用内存 last-known，重启后重新探测；仅 title/description 不表示有 UI。UI 构建失败保留后端 onLoad 机会，后端与页面状态正交。
+插件标题依次取 `package.json.scwc.ui.title`、后端导出的 `name`、包的 `name`、目录名。描述依次取后端导出的 `description`、`scwc.ui.description`、包的 `description`。目录分别记录后端运行状态与页面准备状态，页面构建失败仍可运行后端。
 
 ## 3. 工作区、租约、偏好和历史
 
 | 方法、路径 | 请求与返回 |
 | --- | --- |
 | POST `/workspaces/:id/lease` | `{action:'acquire'|'renew'|'release',lease?}`；返回 workspaceId、token、expiresAt；重复存活窗口返回克隆后的新 workspaceId |
-| GET `/workspaces/:id` | snapshot、revision、最近执行和当前未结束输入；snapshot 为 `{layout,tabs,focusedPluginTabId?}`，布局/标签字段见技术契约 §1.2 |
+| GET `/workspaces/:id` | snapshot、revision、当前执行和输入；快照字段见[工作区模型](../../projects/shared/workbench-layout.ts) |
 | POST `/workspaces/:id/save` | `{snapshot,baseRevision,lease,operationId}`；完整结构 CAS；布局无环、深度≤20、节点≤999、标签≤500 |
 | POST `/workspaces/:id/close-tabs` | `{tabIds,baseRevision,lease,operationId}`；原子更新布局与唯一关闭历史，返回 closeIds、batchId |
-| GET/POST `/preferences` | GET 返回 `{values,revision}`；POST `{values,baseRevision,reset?}`，values 允许 theme、keybindings、energy；reset 删除对应覆盖字段 |
+| GET/POST `/preferences` | GET 返回 `{values,revision}`；POST `{values,baseRevision,reset?}`。偏好含主题、快捷键、节能和系统通知 |
 | GET/POST `/bookmarks` | GET 分页；POST `{value:{pluginId,url,locator,originalTitle,customTitle?,previewId?}}` |
 | POST `/bookmarks/:id/update`、`/delete` | 更新传 `{value,baseRevision}`；删除传 `{baseRevision}` |
+| POST `/bookmarks/move` | 按收藏位置与层级移动条目 |
 | GET `/history` | 统一关闭插件标签列表，含 closeId、batchId、closedAt、restoredAt、完整 tab |
 | POST `/history/delete` | `{closeIds}`；只清历史 |
 | POST `/history/restore` | `{closeIds}` 或 `{batchId}`，另传 workspaceId、groupId、baseRevision、lease、operationId；恢复到目标组，ID 冲突时分配新 tabId |
@@ -65,47 +68,35 @@ JSON 上限 1MiB，PNG 独立上传上限 2MiB。成功响应 `{success:true,mes
 
 | 方法、路径 | 请求与返回 |
 | --- | --- |
-| GET `/plugins/:id/config` | `{values,effectiveValues,definitions,revision,schemaRevision}`，values 仅用户覆盖，effectiveValues 合并默认 |
-| POST `/plugins/:id/config/definitions` | 页面 grant；`{definition,baseRevision}`，definition 为 `{id,schemaVersion,items}` |
-| POST `/plugins/:id/config/validation` | 在线原页面 grant；`{accepted:true,values?,keys?,baseRevision,schemaRevision}` → 一次性 validationTicket，5 秒有效 |
-| POST `/plugins/:id/config/update` | `{values:Record<string,string>,baseRevision,schemaRevision,originRequestId?,validationTicket?}` |
-| POST `/plugins/:id/config/reset` | `{keys:string[],baseRevision,schemaRevision,originRequestId?,validationTicket?}`；删除覆盖，采用当前默认值 |
+| GET `/plugins/:id/config` | 当前快照含 `values`、`effectiveValues`、`definitions`、`revision`、`schemaRevision`，以及定义来源信息 |
+| POST `/plugins/:id/config/update` | 管理权限，传 `{values,baseRevision,schemaRevision,originRequestId?}` |
+| POST `/plugins/:id/config/reset` | 管理权限，传 `{keys,baseRevision,schemaRevision,originRequestId?}`，删除指定覆盖值 |
+| GET `/inspector` | 管理权限，按工作区和标签或插件上下文读取页面信息投影 |
+| POST `/inspector/config/update`、`/reset` | 管理权限，按声明式实例及其中的核心配置表单提交或重置 |
 | POST `/page-sessions` | 管理凭证；`{pluginId,url,frameEpoch,tabId?,workspaceId?,lease?}` → grant、safeId、tabId、frameEpoch、expiresAt；工作台实例必须绑定工作区中已有的插件标签，独立页可不传 workspaceId |
 
 配置只接受字符串，包括空字符串；键长 1–200，value≤64KiB，每插件≤2000个覆盖键。点分键不展开；不自动存 JSON，不使用 null 代表缺省。定义默认值保存在元数据，读取缺失键不会插入覆盖。readonly 后端拒写；支持 integer/number/boolean/string codec、min/max/maxLength/options。没有定义的字符串键也可读写；未定义的默认值保持缺失。
 
-`declarative` 后端校验声明；`backend-required` 调插件 configuration.normalize/validate，宿主不可用拒绝；`page-required` 需要原页面完成本地函数校验后领取一次性回执。回执绑定页面会话、完整值/键、两个 revision 和插件，不能用于另一值、代次或插件。等待自定义验证时不持有 SQLite 写事务，提交时重查版本。
+`declarative` 由核心校验声明，`backend-required` 需插件后端参与，提交前重查 revision 和 schemaRevision。旧 `/plugins/:id/config/definitions` 和 `/validation` 返回 `410`。普通页面 grant 只读本插件配置。插件后端接口见[配置 API](../plugins/configuration.md#插件后端配置对象)。
 
-grant 5 分钟有效，绑定精确 origin、pluginId、safeId、tabId 和 frameEpoch。新代次签发使同 owner/tab 的旧 grant 失效；重载/停止使旧 safeId 授权失效。grant 仅能调用本插件配置/业务 API、页面通知、所属快照及 stream-ticket，不能访问 bootstrap、插件管理或命令执行。浏览器 postMessage/MessageChannel 的发送方验证由后续 SDK 适配落实；同源受信插件并不构成恶意代码隔离。
+grant 绑定精确 origin、pluginId、safeId、tabId 和 frameEpoch。代次切换、插件重载与停止会使对应旧授权失效。普通页只获得本插件业务与配置读取、所属快照、反馈和票据等明确权限。嵌入页握手验证发送方与文档代次，详见[页面会话](page-sdk.md#页面会话和恢复)。
 
-## 5. 插件后端配置对象
+## 5. 工作台声明式 UI
 
-`onLoad(logger, context)` 的 **`context.config`** 是冻结的当前插件配置控制器，可长期持有。核心从实际 PluginProcessClient 绑定目录命名空间，插件不能指定 pluginId 或读写其他插件。
+`/ui` 供工作台宿主读取贡献并运行受控实例。请求通过宿主窗口、工作区租约、实例所有权和来源文档代次绑定。
 
-```ts
-export default {
-  onRequest() {},
-  async onLoad(logger, { config }) {
-    await config.set('global.pageSize', '40'); // 新增或更新，只接受 string
-    const raw = await config.get('global.pageSize'); // string | undefined，有默认时返回默认
-    const snapshot = await config.list();
-    await config.update({ 'global.pageSize': '60', 'global.filter': '' }, {
-      baseRevision: snapshot.revision,
-    });
-    await config.delete('global.filter'); // 删除覆盖；有定义时回到默认
-    const unsubscribe = config.subscribe(change => {
-      logger.info(change.revision, change.changedKeys); // 只应用变更，不回写形成循环
-    });
-    // 不再需要时 unsubscribe()；卸载也会清理 IPC 订阅。
-    // JSON.stringify/JSON.parse、数字和布尔转换均由插件自行执行。
-    logger.workbench.success('配置已保存');
-  },
-} satisfies SCWC.IPluginHandler;
-```
+| 方法、路径 | 作用 |
+| --- | --- |
+| GET `/ui/registry` | 读取当前宿主可见的贡献 |
+| POST `/ui/instances` | 创建工作台 UI 实例 |
+| GET `/ui/instances/:id/content` | 获取或刷新实例内容 |
+| POST `/ui/instances/:id/data`、`/subscriptions` | 受限数据求值与监听 |
+| POST `/ui/instances/:id/validate` | 校验当前字段快照 |
+| POST `/ui/instances/:id/events`、`/events/continue` | 运行事件或继续来源页桥接 |
+| POST `/ui/instances/:id/trees`、`/trees/continue` | 树数据操作与来源页返回 |
+| DELETE `/ui/instances/:id/subscriptions/:subscriptionId` | 解除监听 |
 
-还提供 `reset(keys, {baseRevision?})` 批量删除。未指定 baseRevision 时核心以调用开始时版本 CAS；并发冲突仍会拒绝，插件可读取后重试。配置与 Web 页面共享数据库、默认定义及变更流，不经过 Redis，不随页面关闭、插件停止或核心退出清理。
-
-后端可选导出 `configuration:{definitions?,normalize?,validate?,onChange?}`。normalize 收到批量字符串并返回**同一键集合**的字符串，validate 返回 true 或错误文本。定义声明先于 onLoad 注册；函数留在宿主，manifest 仅传定义与能力。`onChange` 和 config.subscribe 都收到 ConfigChange，通常选一种订阅，避免重复应用。
+路由 schema 和清理入口见[声明式 UI 路由](../../projects/server/router/web/workbench/declarative-ui.ts)。插件通过[声明式 UI SDK](../plugins/declarative-ui.md)注册贡献。
 
 ## 6. 快照、终端与通知
 

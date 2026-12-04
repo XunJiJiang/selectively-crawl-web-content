@@ -58,4 +58,4 @@
 - 声明式 UI 样式：`projects/server/public/resources/styles/json-ui.css`
 - 多端接入参考：`projects/server/plugins/template/web/`、`projects/user-script/src/theme.ts`、`projects/browser-extension/src/surface.css`
 
-> **与既有文档的关系**：仓库根目录的 [`docs/Web UI 详细设计.md`](../Web%20UI%20详细设计.md) 为早期视觉方案，其中部分参数（如 `clamp()` 流体字号、`999px`/`12px` 大圆角）已在后续实现中演进替换；涉及当前代码开发时，以本目录规范及对应源码为准，具体演进对照见 [legacy-and-divergences.md](legacy-and-divergences.md)。功能协议与接口契约仍以 [`docs/Web前端接入.md`](../Web前端接入.md)、[`docs/workbench-feedback.md`](../workbench-feedback.md)、[`docs/json-tree.md`](../json-tree.md) 和 [`docs/插件声明式UI使用说明.md`](../插件声明式UI使用说明.md) 为准。
+> 早期视觉方案中的 `clamp()` 流体字号、`999px` / `12px` 圆角等参数已在实现中演进。当前开发以本目录规范和对应源码为准。相关资料见[早期视觉设计档案](../archive/early-web-ui.md)与[演进对照](legacy-and-divergences.md)。功能协议与接口分别见[页面 SDK](../workbench/page-sdk.md)、[工作台任务与通知](../workbench/feedback.md)、[JSON 树](../plugins/json-tree.md)和[插件声明式 UI](../plugins/declarative-ui.md)。

@@ -1,5 +1,7 @@
 # 工作台任务与通知接口
 
+本文记录工作台反馈 API 的调用与生命周期。工作台事件连接和资源路径见 [HTTP 与事件接口](http-api.md)，页面 SDK 接入见[页面 SDK](page-sdk.md)。
+
 插件前端通过 `scwcutils.logger` 和 `scwcutils.tasks` 使用。插件后端在 `onLoad(logger, context)` 中保存 `context.workbench`，即可在后续回调中长期使用其中的 `logger` 和 `tasks`；原来的 `logger.workbench.info/success/warn/error` 同样返回通知控制对象。`context.tasks` 仍是原有的调用生命周期接口。
 
 核心后端通过 `projects/server/workbench/feedback.ts` 的 `createBackendFeedback()` 获取相同接口；核心前端通过 `WorkbenchStore.logger` 和 `WorkbenchStore.tasks` 使用。

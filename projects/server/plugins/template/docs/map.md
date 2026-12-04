@@ -8,7 +8,7 @@
 - 入口使用 satisfies SCWC.IPluginHandler；public API 上下文为 context.request，资源返回 file/response 描述。命令、控件、抓取和生命周期函数留在插件宿主内。
 - 保留原有 enabled、link-with、commandName 与业务存储路径；禁用项不会自动启用。runtime 可仅覆盖超时。
 - 核心承载 HTTP、鉴权、静态资源、Range 和真实 WebSocket；插件不能额外监听端口。
-- 本次契约依据当前源码与 docs/模板插件完整最小接入实现提示词.md 核对；历史开发说明不能覆盖已删除接口。
+- 本次契约依据当前源码与[模板插件历史任务提示词](../../../../../docs/archive/template-integration-prompt.md)核对；历史开发说明不能覆盖已删除接口。
 
 - `index.ts` 保留抓取、命令、脚本控件及原有业务 API；引用 v2 scripts 并导出 configuration。onLoad 保存配置订阅并注册声明式演示，onUnload 释放 UI、配置订阅、探针和反馈对象。
 - `script-ui.ts` 提供脚本/扩展共用的 v2 JSON 控件与后端 handlers，保留七个原有操作；Toggle 自动触发，其他字段显式按钮触发。字段快照从 this.values 读取，数字输入由事件管道转换，演示无需完整抓取。

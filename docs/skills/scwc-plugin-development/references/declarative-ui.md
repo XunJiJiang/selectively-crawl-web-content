@@ -42,7 +42,7 @@ workbench HandlerContext 包含 invocation、instanceId、workspaceId/windowId�
 
 动态移动按真实父级和兄弟 `beforeId` 定位，提供器校验预期版本并按 `operationId` 实现幂等。移动已保存而刷新失败时保留成功回执。readonly 保留浏览、展开和读取并冻结选择与移动，disabled 禁止用户操作。树行提示只使用显式 `tooltip`，同一树的行和工具栏分别成组。
 
-工作台前端树控制器绑定来源文档，脚本与扩展用后端控制器。树端最低版本为 `3.4.0`。类型和限额见 `projects/shared/{tree,tree-compiler,tree-session}.ts`，可运行实现见 template 的 `tree-ui.ts)。[JSON 树接口与验证](../../../json-tree.md)
+工作台前端树控制器绑定来源文档，脚本与扩展用后端控制器。树端最低版本为 `3.4.0`。类型和限额见 `projects/shared/{tree,tree-compiler,tree-session}.ts`，可运行实现见 template 的 `tree-ui.ts`。[JSON 树接口与验证](../../../plugins/json-tree.md)
 
 ## 字段类型与校验
 
