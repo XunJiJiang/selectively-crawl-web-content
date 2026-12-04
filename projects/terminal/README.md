@@ -11,6 +11,15 @@ bun run dev:terminal
 
 setup.ts 负责构建准备并启动本工程；终端通过本地 IPC 启动核心并负责重启。直接运行 `node projects/server/index.ts --mode=dev` 仍使用普通逐行命令输入。
 
+源码启动时，`--use-runtime` 选择终端启动核心所用的运行方式。省略时沿用启动器：Node 默认 `node`，Bun 默认 `bun`。Node 启动只接受 `node` 或 `tsx`，Bun 启动只接受 `bun`。不兼容的组合在 Web 构建和终端初始化前以退出码 `1` 终止。`setup.ts` 也接受简写 `-ur`。
+
+```sh
+node projects/server/scripts/setup.ts --mode=dev --use-runtime=tsx
+bun projects/server/scripts/setup.ts --mode=dev --use-runtime=bun
+```
+
+Bun 模式下核心使用 `bun:sqlite`，插件 Web 构建通过 Bun 解析 Vite 配置依赖。依赖 Node 专用接口或原生扩展的插件需在兼容的运行时下运行。
+
 `bun run build:core:bundled-node` 生成内置 Node 运行时 ZIP，构建需要 Node >=25.5。产物为 `dist/core/scwc-bundled-node-<系统>-<架构>.zip`；解压后运行同名可执行文件（Windows 加 `.exe`）默认打开多窗口终端，追加 `--no-terminal` 直接启动核心。可执行文件读取相邻默认 `.env`，插件分别位于 plugins 与 terminal/plugins。可追加 `--terminal-plugins=true`、`--core-plugins=none/all/enabled` 选择附带插件；两份声明始终保留。内建 scwc 命令适配始终编译进宿主，附带源码时不会重复加载。
 
 ## 使用

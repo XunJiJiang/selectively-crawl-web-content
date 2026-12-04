@@ -2,9 +2,30 @@ import { fork, type ChildProcess } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { isPackaged, SERVER_ROOT, ROOT } from '../server/common/paths.ts';
 import { Peer } from './peer.ts';
 import { colorEnvironment } from '../server/common/color.ts';
+
+type CoreRuntime = 'node' | 'tsx' | 'bun';
+
+export function resolveCoreRuntime(requested?: string): CoreRuntime {
+  const launcher = process.versions.bun ? 'bun' : 'node';
+  const runtime = requested ?? launcher;
+  if (runtime !== 'node' && runtime !== 'tsx' && runtime !== 'bun') {
+    throw new Error(`--use-runtime 只接受 node、tsx 或 bun，收到 ${JSON.stringify(runtime)}`);
+  }
+  if (launcher === 'bun' && runtime !== 'bun') {
+    throw new Error(`Bun 启动时只允许 --use-runtime=bun，收到 ${runtime}`);
+  }
+  if (launcher === 'node' && runtime === 'bun') {
+    throw new Error('Node 启动时只允许 --use-runtime=node 或 --use-runtime=tsx');
+  }
+  if (isPackaged && runtime === 'tsx') {
+    throw new Error('Node 发行包使用已编译的核心，只允许 --use-runtime=node');
+  }
+  return runtime;
+}
 
 export interface CoreOptions {
   execPath?: string;
@@ -12,7 +33,7 @@ export interface CoreOptions {
   entry?: string;
   cwd?: string;
   env?: NodeJS.ProcessEnv;
-  useTsx?: boolean;
+  runtime?: CoreRuntime;
 }
 export class CoreConnection extends EventEmitter {
   private child?: ChildProcess;
@@ -39,10 +60,12 @@ export class CoreConnection extends EventEmitter {
       detached: process.platform !== 'win32',
       cwd: this.options.cwd ?? process.cwd(),
       env: colorEnvironment(this.options.env ?? process.env),
-      execArgv: isPackaged
-        ? []
-        : this.options.useTsx
-          ? ['--import', createRequire(path.join(ROOT, 'package.json')).resolve('tsx')]
+      execArgv:
+        this.options.runtime === 'tsx'
+          ? [
+              '--import',
+              pathToFileURL(createRequire(path.join(ROOT, 'package.json')).resolve('tsx')).href,
+            ]
           : [],
     });
     this.child = child;

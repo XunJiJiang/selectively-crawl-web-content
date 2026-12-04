@@ -3,8 +3,8 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { isPackaged, ROOT, ENV_DIR, APP_DIR } from '../server/common/paths.ts';
-import { parseStartupArgs } from '../server/common/config.ts';
-import { CoreConnection } from './core.ts';
+import { parseStartupArgs, stringArg } from '../server/common/config.ts';
+import { CoreConnection, resolveCoreRuntime } from './core.ts';
 import { TerminalController } from './controller.ts';
 import { TerminalModel } from './model.ts';
 import { StateStore } from './storage.ts';
@@ -12,7 +12,14 @@ import { InputDecoder } from './input.ts';
 import { copyText } from './clipboard.ts';
 
 export async function startTerminal(args: string[] = process.argv.slice(2)) {
-  const parsed = parseStartupArgs(args);
+  const runtime = resolveCoreRuntime(stringArg(parseStartupArgs(args), 'use-runtime'));
+  const coreArgs = args.filter(
+    (arg, index) =>
+      !arg.startsWith('--terminal') &&
+      arg !== '--use-runtime' &&
+      !arg.startsWith('--use-runtime=') &&
+      (args[index - 1] !== '--use-runtime' || arg.startsWith('--')),
+  );
   const stateFilename = path.resolve(
     ENV_DIR,
     process.env.SCWC_TERMINAL_STATE_FILE ?? 'data/terminal/state.json',
@@ -21,13 +28,7 @@ export async function startTerminal(args: string[] = process.argv.slice(2)) {
     process.env.SCWC_TERMINAL_PERSIST === 'false' ? undefined : new StateStore(stateFilename);
   await store?.lock();
   const model = store ? await store.load() : new TerminalModel();
-  const coreArgs = args.filter(
-    (arg) => !arg.startsWith('--terminal') && !arg.startsWith('--use-tsx'),
-  );
-  const core = new CoreConnection({
-    args: coreArgs,
-    useTsx: parsed['use-tsx'] === true || parsed['use-tsx'] === 'true',
-  });
+  const core = new CoreConnection({ args: coreArgs, runtime });
   const controller = new TerminalController(model, core);
   const tty = Boolean(process.stdin.isTTY && process.stdout.isTTY && process.env.TERM !== 'dumb');
   controller.onCopy = (text) => copyText(text, process.stdout);

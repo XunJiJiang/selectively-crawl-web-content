@@ -1,9 +1,49 @@
 import Database from 'better-sqlite3';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import '../common/environment.ts';
 import { ENV_DIR } from '../common/paths.ts';
+
+type DatabaseOptions = { readonly?: boolean; fileMustExist?: boolean };
+type StorageStatement = Pick<Database.Statement, 'get' | 'all' | 'run'>;
+interface StorageDatabase {
+  prepare(sql: string): StorageStatement;
+  transaction<T>(work: () => T): () => T;
+  pragma(sql: string, options?: { simple?: boolean }): unknown;
+  exec(sql: string): unknown;
+  close(): void;
+  backup(destination: string): Promise<unknown>;
+}
+
+interface BunSqliteDatabase extends Omit<StorageDatabase, 'pragma' | 'backup'> {
+  prepare(sql: string): StorageStatement & { values(): unknown[][] };
+  run(sql: string, bindings: string[]): unknown;
+}
+type BunSqliteModule = {
+  Database: new (
+    file: string,
+    options: { readonly?: boolean; create: boolean; strict: boolean },
+  ) => BunSqliteDatabase;
+};
+const BunSqlite = process.versions.bun
+  ? (createRequire(import.meta.url)('bun:sqlite') as BunSqliteModule).Database
+  : undefined;
+const StorageDatabase: new (file: string, options?: DatabaseOptions) => StorageDatabase = BunSqlite
+  ? class extends BunSqlite {
+      constructor(file: string, options?: DatabaseOptions) {
+        super(file, { readonly: options?.readonly, create: !options?.fileMustExist, strict: true });
+      }
+      pragma(sql: string, options?: { simple?: boolean }) {
+        const statement = this.prepare(`PRAGMA ${sql}`);
+        return options?.simple ? statement.values()[0]?.[0] : statement.all();
+      }
+      async backup(destination: string) {
+        this.run('VACUUM INTO ?', [destination]);
+      }
+    }
+  : Database;
 
 export class WorkbenchError extends Error {
   code: string;
@@ -34,18 +74,18 @@ export function openDatabase(file: string, ddl: string) {
   if (file !== ':memory:') {
     fs.mkdirSync(path.dirname(file), { recursive: true });
   }
-  let db: Database.Database | undefined;
+  let db: StorageDatabase | undefined;
   try {
-    db = new Database(file);
+    db = new StorageDatabase(file);
     if (db.pragma('quick_check', { simple: true }) !== 'ok') {
       throw new Error('数据库完整性检查失败');
     }
   } catch {
     db?.close();
     const backupFile = `${file}.backup`;
-    let backup: Database.Database | undefined;
+    let backup: StorageDatabase | undefined;
     try {
-      backup = new Database(backupFile, { readonly: true, fileMustExist: true });
+      backup = new StorageDatabase(backupFile, { readonly: true, fileMustExist: true });
       assert(
         backup.pragma('quick_check', { simple: true }) === 'ok',
         'database_unhealthy',
@@ -68,7 +108,7 @@ export function openDatabase(file: string, ddl: string) {
       }
     }
     fs.copyFileSync(backupFile, file);
-    db = new Database(file);
+    db = new StorageDatabase(file);
   }
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
@@ -108,8 +148,8 @@ CREATE TABLE IF NOT EXISTS config_revisions (plugin_id TEXT PRIMARY KEY, revisio
 CREATE TABLE IF NOT EXISTS config_definitions (plugin_id TEXT NOT NULL, definition_id TEXT NOT NULL, schema_version TEXT NOT NULL, descriptor_json TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(plugin_id,definition_id));
 `;
 export class WorkbenchStorage {
-  readonly db: Database.Database;
-  readonly config: Database.Database;
+  readonly db: StorageDatabase;
+  readonly config: StorageDatabase;
   readonly installationId: string;
   private files: string[];
   constructor(workbenchFile: string, configFile: string) {

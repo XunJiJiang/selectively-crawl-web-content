@@ -1,34 +1,36 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { registerHooks } from 'node:module';
+import * as nodeModule from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { ROOT } from '../../common/paths.ts';
 import { packageName, sharedBrowserPackages, sharedBuildPackages } from './dependencies.ts';
 import type { WebBuildRequest } from './options.ts';
 
 const dependencyRoot = process.env.SCWC_RUNTIME_ROOT ?? ROOT;
-const anchor = pathToFileURL(path.join(dependencyRoot, 'scwc-web-build.cjs')).href;
-const shared = new Set<string>([...sharedBrowserPackages, ...sharedBuildPackages]);
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    try {
-      return nextResolve(specifier, context);
-    } catch (error) {
-      const name = packageName(specifier);
-      if (
-        !name ||
-        !shared.has(name) ||
-        !(error instanceof Error) ||
-        !('code' in error) ||
-        error.code !== 'ERR_MODULE_NOT_FOUND'
-      ) {
-        throw error;
+if (!process.versions.bun) {
+  const anchor = pathToFileURL(path.join(dependencyRoot, 'scwc-web-build.cjs')).href;
+  const shared = new Set<string>([...sharedBrowserPackages, ...sharedBuildPackages]);
+  nodeModule.registerHooks({
+    resolve(specifier, context, nextResolve) {
+      try {
+        return nextResolve(specifier, context);
+      } catch (error) {
+        const name = packageName(specifier);
+        if (
+          !name ||
+          !shared.has(name) ||
+          !(error instanceof Error) ||
+          !('code' in error) ||
+          error.code !== 'ERR_MODULE_NOT_FOUND'
+        ) {
+          throw error;
+        }
+        return nextResolve(specifier, { ...context, parentURL: anchor });
       }
-      return nextResolve(specifier, { ...context, parentURL: anchor });
-    }
-  },
-});
+    },
+  });
+}
 
 function inside(directory: string, filename: string): boolean {
   const relative = path.relative(directory, filename);

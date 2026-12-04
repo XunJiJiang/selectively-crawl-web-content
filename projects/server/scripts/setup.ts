@@ -1,11 +1,11 @@
-import { parseStartupArgs } from '../common/config.ts';
-import { buildWebIfNeeded } from './build.ts';
+import { parseStartupArgs, stringArg } from '../common/config.ts';
 import { startTerminal } from '../../terminal/index.ts';
+import { resolveCoreRuntime } from '../../terminal/core.ts';
 
 const aliases: Record<string, string> = {
   '-m': '--mode',
   '-b': '--build',
-  '-ut': '--use-tsx',
+  '-ur': '--use-runtime',
   '-wp': '--web-port',
   '-wh': '--web-host',
 };
@@ -16,7 +16,9 @@ const args = process.argv.slice(2).map((arg) => {
 });
 const parsed = parseStartupArgs(args);
 async function main() {
+  resolveCoreRuntime(stringArg(parsed, 'use-runtime'));
   const mode = typeof parsed.mode === 'string' ? parsed.mode : 'prod';
+  const { buildWebIfNeeded } = await import('./build.ts');
   await buildWebIfNeeded(parsed.build === true || parsed.build === 'true', mode);
   await startTerminal(args);
 }

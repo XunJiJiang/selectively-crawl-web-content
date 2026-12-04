@@ -1,12 +1,13 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isSea } from 'node:sea';
 
 /** Both distributions use bundled hosts; only SEA embeds the Node executable. */
-const sea = isSea();
+export const isSeaDistribution =
+  !process.versions.bun &&
+  (process.getBuiltinModule('node:sea') as typeof import('node:sea')).isSea();
 export const isExternalNodeDistribution =
-  !sea && process.env.SCWC_DISTRIBUTION_MODE === 'external-node';
-export const isPackaged = sea || isExternalNodeDistribution;
+  !isSeaDistribution && process.env.SCWC_DISTRIBUTION_MODE === 'external-node';
+export const isPackaged = isSeaDistribution || isExternalNodeDistribution;
 const sourceServerRoot = isPackaged ? '' : fileURLToPath(new URL('../', import.meta.url));
 function distributionDirectory(name: string): string {
   const directory = process.env[name];

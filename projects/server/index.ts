@@ -25,7 +25,7 @@ import { outputColorLevel } from './common/color.ts';
 import { getWorkbench, closeWorkbench } from './workbench/runtime.ts';
 import { closeStorage } from './workbench/storage.ts';
 import { spawn } from 'node:child_process';
-import { isSea } from 'node:sea';
+import { isSeaDistribution } from './common/paths.ts';
 import { closeUserScriptConfig } from './user-script/config.ts';
 
 async function main() {
@@ -49,7 +49,7 @@ async function main() {
     serverLogger.info(restart ? '服务重启' : '服务停止', `${HOST}:${ACTIVE_PORT}`);
     closeStorage();
     if (restart && !ipc) {
-      const args = isSea()
+      const args = isSeaDistribution
         ? process.argv.slice(2)
         : [...process.execArgv, ...process.argv.slice(1)];
       const child = spawn(process.execPath, args, {
