@@ -35,6 +35,7 @@
   - **macOS**：写 `~/Library/Application Support/<Browser>/NativeMessagingHosts/<hostName>.json`；设置页提供「移除系统集成」入口清理清单；
   - **Linux**：写 `~/.config/<browser>/NativeMessagingHosts/<hostName>.json`；设置页提供「移除系统集成」入口清理清单；
   - 清单中的 `allowed_origins` 为数组，首版收录本地解压版固定扩展 ID，后续上架 Chrome Web Store / Edge Add-ons 后直接追加对应商店扩展 ID 共存。
+- **桥接进程 ↔ Electron 主进程本机 IPC 与透明分片**：Electron 主进程监听单实例本机 IPC 端点（Windows 当前用户级 Named Pipe 且拒绝远程访问；macOS／Linux 用户私有目录 `0600` Unix Domain Socket，启动前清理旧 socket），沿用同用户威胁模型，为多浏览器／重连桥接分配独立 `connectionId` 并按 `connectionId + requestId` 原路回传响应。针对 Chromium Native Messaging **Host → 扩展单条消息 1 MiB 硬限制**，由传输适配器层在超阈值（如 `768 KiB`）时自动拆帧并在扩展侧重组，**插件后端可直接返回大数据、完全无需感知或参与分片**；统一响应体显式携带逻辑状态（`accepted`／`ok`／`error`），Native Messaging 直接传输，回环 HTTP 映射为 `202`／`200`／`4xx`–`5xx`。详见 [Native Messaging 桥接通信契约](core-changes.md#通信通道与协议适配器)。
 - **`.scwc` 文件关联与 `scwc://` 协议注册**：Windows 由 NSIS 注册并在卸载时清理；macOS 通过 `.app` 的 `Info.plist`（`CFBundleDocumentTypes` 与 `CFBundleURLTypes`）声明；Linux 在桌面环境支持时按需写用户级 `.desktop` 集成（不可用时不阻塞主应用运行）。
 - **单实例转发规则**：Windows/Linux 通过 `app.requestSingleInstanceLock()` 与 `second-instance` 解析命令行中的 `.scwc` 路径或 `scwc://` URL；macOS 通过 `open-file` 与 `open-url` 统一入队；冷启动与运行中入队共用调度器，复用既有工作区窗口聚焦规则，不因深链唤起误建多余空临时区（仅在目标视图需要工作台且当前零窗口时按规则打开）。
 - **`scwc://` 深链安全白名单（防网页越权触发）**：因任意普通网页均可触发 `scwc://` 唤起，深链**严格限定为纯只读导航定位动作**——仅放行显式白名单路由（如 `scwc://workbench`、`scwc://notifications`、`scwc://settings`、`scwc://plugins/<pluginId>`），并对路径段、字符集与总长度做严格校验（非法或未知路由静默拒绝并记日志）；**任何 `scwc://` 深链均禁止直接修改配置、启停/安装/卸载/构建插件、打开任意本机文件路径或执行终端命令**。
@@ -72,13 +73,13 @@
 自定义协议按职责统一划分（均经 `protocol.registerSchemesAsPrivileged` 在 `app.whenReady()` 前全局注册为 `standard`、`secure`、`supportFetchAPI`、`stream`、**`corsEnabled`**）：
 - 核心工作台：`scwc-app://workbench/`
 - 公共受控静态资源（图标库、默认 CSS 样式表、`scwcutils`、声明式 UI 资源）：`scwc-asset://`
-- 插件页面：`scwc-plugin://<pluginHost>/`（由核心将插件目录名规范化为 **`<安全小写 ASCII 前缀（最多 24 字符）>-<SHA-256 前 16 位小写 hex>`**，纯非 ASCII 目录回退前缀 `plugin-`，总长不超过 41 字符，100% 合法标准 URL Host 且无大小写碰撞）
+- 插件页面：`scwc-plugin://<pluginHost>/`（由核心将插件目录名规范化为 **`<安全小写 ASCII 前缀（最多 24 字符）>-<SHA-256 前 16 位小写 hex>`**，纯非 ASCII 目录回退前缀 `plugin-`，总长不超过 41 字符，100% 合法标准 URL Host 且无大小写碰撞；在常规规模下高度抗碰撞，并由本机安装登记 `installation.json` 保证唯一性，极端冲突时追加短数字后缀消歧）
 
 **工作区 `Session` 协议注册与跨源资源响应**：由于每个工作区使用独立的 `session.fromPath(...)`（而非 `session.defaultSession`），必须在**每个工作区 `Session` 实例上分别调用 `workspaceSession.protocol.handle(...)`** 注册 `scwc-app`、`scwc-asset` 与 `scwc-plugin` 协议处理器（并天然绑定该工作区的插件启用权限上下文）。同时，在保持 `webSecurity: true` 启用 Chromium 同源策略与 CORS 校验的前提下，`scwc-asset://` 处理器需核验请求头 `Origin`——仅放行 `scwc-app://workbench` 及该工作区已启用插件的 `scwc-plugin://<pluginHost>`，返回精确的 `Access-Control-Allow-Origin`、`Vary: Origin` 与 `Cross-Origin-Resource-Policy: cross-origin`（并响应对应 `OPTIONS` 预检），确保 ES 模块（`<script type="module">`）、Web 字体（`@font-face`）与共享样式表在跨源场景下正常加载。
 
 同一工作区的主窗与子窗绑定同一个工作区 Electron `Session`（`session.fromPath`），中心区插件页以独立源 `<iframe>` 挂载并采用 **方案 B（沿用 `MessageChannel` 经工作台主渲染器转发给主进程）**：插件子 frame 为纯 Web 页面、**不注入 Electron `preload`**（彻底避免嵌套第三方子帧泄漏 IPC 攻击面）；工作台与插件跨源，不能再读取 `iframe.contentWindow.location` 或 `contentDocument`，`webutils` 与工作台 `FramePool` 的跨源握手改为显式校验 `scwc-app://workbench` 与目标 `scwc-plugin://<pluginHost>`，并按 `tabId` + `frameEpoch` 隔离消息端口，由主进程核验工作台主窗 `webContents`、帧生命周期与授权上下文；所有工作台浮层（快速访问、下拉菜单、自绘右键菜单、Tooltip、通知抽屉与模态窗）天然位于插件页之上。
 
-桌面构建需同步更新 **`@scwc/vite-plugin`（`projects/vite-plugin/index.js`）的自动 `base` 计算逻辑**（因插件页改为挂载在 `scwc-plugin://<pluginHost>/` 根路径而非 `/web/page/plugin/<dir>/`，默认自动推导的 `base` 同步改为 `'/'`，并保留用户显式配置 `base` 的优先级），以及核心托管构建默认 `base`、SDK 启动入口、声明式 UI 资源白名单及 SPA 回退。底部状态栏地址栏隐藏 `scwc-plugin://<pluginHost>` 前缀，**简显为 `<插件目录>://<扩展自定义部分路由>`**，鼠标悬停显示完整真实 URL `scwc-plugin://<pluginHost>/<扩展自定义部分路由>`；用户编辑时可修改插件目录或路由两部分（亦兼容粘贴完整 `scwc-plugin://...`），提交后自动解析匹配真实完整 URL 并访问。资源协议只解析已登记的真实根与授权资源，提供 MIME、`HEAD`、媒体范围读取和下载。本次桌面插件 SDK 和注册 API 允许破坏性变更，无需兼容旧插件接口。 [页面 SDK](../../../projects/webutils/lib/workbench.ts) · [当前插件路由](../../../projects/server/router/web/page/index.ts) · [插件构建集成](../../../projects/vite-plugin/index.js)
+桌面构建需同步更新 **`@scwc/vite-plugin`（`projects/vite-plugin/index.js`）的自动 `base` 计算逻辑**（因插件页改为挂载在 `scwc-plugin://<pluginHost>/` 根路径而非 `/web/page/plugin/<dir>/`，默认自动推导的 `base` 同步改为 `'/'`，并保留用户显式配置 `base` 的优先级），以及核心托管构建默认 `base`、SDK 启动入口、声明式 UI 资源白名单及 SPA 回退。底部状态栏地址栏隐藏 `scwc-plugin://<pluginHost>` 前缀，**简显为 `<插件目录>://<扩展自定义部分路由>`**，鼠标悬停显示完整真实 URL `scwc-plugin://<pluginHost>/<扩展自定义部分路由>`；用户编辑时可修改插件目录或路由两部分（亦兼容粘贴完整 `scwc-plugin://...`），提交后自动解析匹配真实完整 URL 并访问。资源协议只解析已登记的真实根与授权资源，提供 MIME、`HEAD`、媒体范围读取和下载。本次桌面插件 SDK 和注册 API 允许破坏性变更（整型主版本 **`3`**，插件须在 `package.json` 声明 `scwc.pluginApiVersion: 3`，不兼容或未迁移旧插件按静态版本判定契约处理，详见 [插件导入与版本判定](core-changes.md#插件导入导出和删除)），无需兼容旧插件接口。 [页面 SDK](../../../projects/webutils/lib/workbench.ts) · [当前插件路由](../../../projects/server/router/web/page/index.ts) · [插件构建集成](../../../projects/vite-plugin/index.js)
 
 | IPC 用途 | 桌面行为 |
 | --- | --- |
@@ -98,6 +99,10 @@
     - 额外在主进程监听 **`will-frame-navigate`** 与 **`will-redirect`**，按每个插件 `<iframe>` 绑定的 `<pluginHost>` 单独限制插件子帧（及嵌套子帧）的导航与重定向，阻止其跳出至第三方外部网址、跨插件源（`scwc-plugin://<otherHost>/`）或内部协议；合法外部 `http(s):` 链接拦截后统一转交系统默认浏览器打开（`shell.openExternal`）；
     - 在主进程监听 **`will-frame-navigate` / `did-frame-navigate` / `render-frame-deleted`**，在插件子帧发生文档换代、整页刷新或销毁时立即撤销主进程侧旧文档授权，并通知工作台渲染器销毁旧 `MessagePort` 与 `frameEpoch`，确保旧文档的未完成请求、订阅与回调句柄全部失效。
   - **设备权限策略**：配置 `setPermissionRequestHandler`，默认拒绝静默获取摄像头、麦克风、地理位置等高危设备权限；按需放行剪贴板读写与媒体播放等常规交互权限。
+  - **内容安全策略（CSP，按信任边界分层 + 开发／正式区分）**：由主进程通过协议响应头统一注入，正式运行模式严格生效，开发模式仅放宽本地开发服务且打包产物彻底移除开发放宽分支：
+    1. **工作台页面（`scwc-app://workbench/`，严格基线，保护 `preload` 边界）**：`default-src 'self' scwc-asset:`；`script-src 'self' scwc-asset:`（正式包禁止 `'unsafe-inline'` 与 `'unsafe-eval'`）；`style-src 'self' scwc-asset: 'unsafe-inline'`（兼容 Lit 动态样式与主题变量）；`img-src 'self' scwc-asset: data: blob:`；`font-src 'self' scwc-asset: data:`；`frame-src scwc-plugin:`；`connect-src 'self' scwc-asset:`；`object-src 'none'`；`base-uri 'self'`。
+    2. **插件页面（`scwc-plugin://<pluginHost>/`，实用平衡基线）**：`frame-ancestors scwc-app://workbench`、`object-src 'none'`、`base-uri 'self'`；`script-src 'self' scwc-asset: 'wasm-unsafe-eval'`（**禁止加载外部 `http(s):` 远程脚本**，放行经 `scwc-asset://` 外链注入的 `scwcutils` 及 Photon 等 WASM 模块）；`worker-src 'self' blob:`（兼容 WebWorker／媒体处理）；`style-src 'self' scwc-asset: 'unsafe-inline'`；`img-src` 与 `media-src` 放行 `'self' scwc-asset: data: blob: https:`；`connect-src 'self' scwc-asset: data: blob:`（插件对外网络请求统一由插件后端代理，首版不做复杂前端逐域名审批弹窗）。
+    3. **开发模式与正式模式差异**：仅在开发模式下放宽工作台及处于开发调试态插件对本地 Vite dev server（`http://localhost:*`、`ws://localhost:*` 及 HMR 所需内联脚本）的 `script-src`／`connect-src`／`style-src` 限制；正式运行包严格执行上述基线，绝不保留开发放宽逻辑。
 - **下载体验接管**：在工作区 `Session` 监听 `will-download`，默认保存到全局设置 `downloads.defaultDir`（未设则用系统下载目录），将下载进度、完成与失败接入工作台通知／任务展示，支持取消下载及一键打开所在目录。 [Electron 安全指南](https://www.electronjs.org/docs/latest/tutorial/security/)
 
 ### 通信队列、背压与连接恢复
@@ -164,7 +169,12 @@
 
 为防范未知来源或被外部篡改的 `.scwc` 归档在打开瞬间自动拉起全局禁用的插件、接管快捷键或恢复外部文件标签，宿主采用**本机工作区数据库中的 `workspaceId` + 敏感字段摘要（SHA-256）**进行工作区信任校验（不向 `.scwc` 文件本身回写签名，兼容只读归档且避免多机同步乒乓冲突）：
 
-- **敏感字段摘要与版本升级**：本机 `workspaces.sqlite` 为每条工作区登记保存 `trustSchemaVersion`（敏感字段规则版本）与 `trustDigest`（对 `plugins.enablement`、`autoStartOnLogin`、`keybindings`、`workbench.tabs` 中 `kind: 'file'` 路径等安全敏感字段规范化后计算的 SHA-256）；本机 SCWC 每次正常保存 `.scwc` 时同步刷新该摘要。后续应用版本升级导致敏感字段定义变化时，启动打开或首次打开旧规则记录的工作区时，先按旧 `trustSchemaVersion` 的规则计算摘要，若与已存摘要匹配则静默按新规则重算并更新 `(trustSchemaVersion, trustDigest)`。
+- **敏感字段摘要、规范化与版本升级门禁**：
+  - **封闭敏感字段清单（`trustSchemaVersion = 1`）**：本机 `workspaces.sqlite` 为每条工作区登记保存 `trustSchemaVersion` 与 `trustDigest`（SHA-256），`v1` 精确覆盖且**仅覆盖**以下 4 项安全敏感字段：`settings.json5` 中的 `plugins.enablement`、`autoStartOnLogin`、`keybindings`，以及 `state.json` 中 `workbench.tabs` 里所有 `kind === 'file'` 的规范路径集合。窗口几何、布局树、普通内部／配置标签以及 `kind === 'plugin'` 的 `location`（`path`/`search`/`hash`）**明确排除**（插件是否允许运行已由 `plugins.enablement` 守门，排除 `location` 避免跨机同步仅切换插件路由就误触发安全警告）。
+  - **逻辑值规范化规则**：计算 `trustDigest` 前先解析为逻辑值——统一展开点号与嵌套等价写法、忽略 JSON5 注释与排版空白、对象键按字典序递归排序、`file` 路径集合去重排序，序列化为严格 UTF-8 JSON 后再计算 SHA-256，确保纯格式／注释变动不误报信任失效。本机 SCWC 每次正常保存 `.scwc` 时同步刷新该摘要。
+  - **版本升级门禁（防止未核验的新敏感字段静默获信）**：当应用升级导致 `trustSchemaVersion` 变更、首次打开旧规则记录的工作区时，按以下规则判定：
+    1. 若归档**整包内容摘要 `contentSha256` 未变化**（表明自本机上次保存后一字节未改），直接静默按新规则重算并更新 `(trustSchemaVersion, trustDigest)`；
+    2. 若归档文件已有变化但旧 `trustSchemaVersion` 规则摘要仍匹配：仅当新规则**未新增敏感字段**，或**所有新增敏感字段在当前归档中均为安全默认值／空值**（缺失、关闭、空列表）时允许静默升级；**只要任一新增敏感字段存在非默认有效配置，必须弹窗交由用户重新确认信任**，绝不静默放行。
 - **信任判定与零执行门禁**：打开 `.scwc` 前先在纯内存完成元数据预检，**未通过信任前不启动任何插件后端、不加载插件页、不应用归档快捷键、不打开外部 `file` 标签，也不改写本机登记**：
   1. **`workspaceId` 命中本机登记且敏感字段摘要匹配**：直接信任。若原登记路径已不存在，按移动重绑；若原登记路径仍存在（复制件），安全分配新 `workspaceId` 并静默记录为信任（只读打开复制件时分配临时只读会话，不改写原文件）。
   2. **`workspaceId` 未在本机登记中，或命中 `workspaceId` 但敏感字段摘要不匹配**：弹出原生模态确认窗提示该文件可能来自外部或敏感配置已变更、存在安全风险（展示关键变更/高风险项摘要），由用户确认是否信任。
@@ -506,7 +516,7 @@ Windows 有窗口时使用 `query-session-end` 提前保存，`session-end` 作�
 | `bookmarks` | 仅长期工作区（长期工作区必填） | 长期区独立收藏 `{ folders, items }`；临时区直接使用 `<dataDir>/global/bookmarks.sqlite` |
 | `theme` | 全局与工作区均可（全局必填） | `system` / `dark-2026` / `light-2026`；默认 `system`，工作区缺省继承全局 |
 | `keybindings` | 全局与工作区均可（全局必填） | 按命令、平台、上下文覆盖，`keys: null` 表示显式禁用；默认 `[]` |
-| `notify.placement` | 全局与工作区均可（全局必填） | `tl`/`tr`/`tc`/`bl`/`br`/`bc`；插件页面同步至工作台的通知沿用工作台位置 |
+| `notify.placement` | 全局与工作区均可（全局必填） | `tl`/`tr`/`tc`/`bl`/`br`/`bc`；插件页面同步至工作台的通知沿用工作台位置（桌面工作台与浏览器端各自独立，同名不同作用域） |
 | `plugins.enablement` | 全局与工作区均可（全局必填） | `pluginId → boolean` 字面量映射；长期与临时工作区均可覆盖（允许覆盖全局禁用），缺键读全局，全局缺键为 `false`；废弃旧 `package.json.enabled` |
 | `startup.launchOnLogin` | 仅全局（全局必填） | 默认 `false`；全局开机启动开关，仅当为 `true` 时在系统登录时自动启动核心、固定开机自启工作区及带会话恢复标记的工作区 |
 | `window.closeAllAction` | 仅全局（全局必填） | Windows 默认 `tray`，macOS 默认 `menubar`（可选 `dock`），Linux 默认 `tray`；各平台均可选 `exit` |
@@ -526,7 +536,7 @@ Windows 有窗口时使用 `query-session-end` 提前保存，`session-end` 作�
 | `updates.mode` | 仅全局（全局必填） | GitHub Release 四档更新模式：`manual` / `check`（默认） / `download` / `install` |
 | 插件注册业务配置 | 各插件独立 SQLite | `<dataDir>/plugin-data/<pluginDataId>/config-plugins.sqlite`，不进入 `settings.json5`；支持 `sensitive`（未标默认敏感）与插件内配置条件联动锁定 |
 | 旧工作台节能 `energy.*`、旧工作台连接地址／令牌、旧独立终端环境变量 | 桌面移除／源码保留 | 桌面移除页面定时休眠与工作台连接配置；独立终端入口撤下 |
-| 浏览器全局业务偏好、站点采集项与油猴／扩展本地运行态 | 后端单真源（`config-website.sqlite`）+ 极简客户端本地态 | 业务站点配置（含油猴每站浮窗坐标）与跨站全局偏好（`notify.placement`、`theme`）均由 `<dataDir>/global/config-website.sqlite` 双表（`global_config` 不含 `port` / `website_configs`）唯一持久化，每次向后端请求读写；油猴不支持 `iframe` 挂载，`GM_setValue` 仅存核心单向下发的 `configuredPort` 与 `portHistory`（最多 10 个，不同步）并惰性清理旧 `localStorage`，临时手动指定端口纯内存不落盘；扩展首次后台启动删除旧站点与设置存储，仅留本地通知历史、选区草稿与共存抑制；旧 `userscript-config.sqlite` 由独立一次性脚本离线迁移 |
+| 浏览器全局业务偏好、站点采集项与油猴／扩展本地运行态 | 后端单真源（`config-website.sqlite`）+ 极简客户端本地态 | 业务站点配置（含油猴每站浮窗坐标）与跨站全局偏好（`notify.placement`、`theme`，与桌面工作台 `settings.json5`／`.scwc` 各自独立、同名不同作用域）均由 `<dataDir>/global/config-website.sqlite` 双表（`global_config` 不含 `port` / `website_configs`）唯一持久化，每次向后端请求读写；油猴不支持 `iframe` 挂载，`GM_setValue` 仅存核心单向下发的 `configuredPort` 与 `portHistory`（最多 10 个，不同步），旧 `localStorage` 按转换前旧库完整性核查结果选用方案 A（直接惰性清理）或方案 B（安全日期比较兜底后再清理），临时手动指定端口纯内存不落盘；扩展首次后台启动删除旧站点与设置存储，仅留本地通知历史、选区草稿与共存抑制；旧 `userscript-config.sqlite` 由独立一次性脚本离线迁移 |
 
 | 现有持久状态，区别于设置 | 桌面归属 |
 | --- | --- |
@@ -569,7 +579,7 @@ Windows 有窗口时使用 `query-session-end` 提前保存，`session-end` 作�
 | 场景 | 验收结果 |
 | --- | --- |
 | 工作区与共享后端 | 同开 A、B 两个工作区及 A 的一个子窗，再覆盖临时和长期组合。一个插件只有一个后端（`utilityProcess.fork`）。全局启用使新建、在用及重开的继承区生效，长期与临时区显式覆盖均优先（含允许覆盖全局禁用），移除覆盖后恢复继承。主子窗权限一致。贡献展示、命令发现、补全和执行均核验本区状态 |
-| 视图层、协议与前端护栏 | 正式包验收工作区级 `Session`（在每个工作区 `Session` 实例上注册 `protocol.handle`、`registerSchemesAsPrivileged` 启用 `corsEnabled: true`）+ 自定义协议 `<iframe>`（`scwc-app://workbench/`、`scwc-asset://` 受控 CORS 响应、`scwc-plugin://<pluginHost>/` 规范映射、`@scwc/vite-plugin` 默认 `base: '/'`）及方案 B（`MessageChannel` 经工作台转发、子 frame 零 preload）下快速访问、下拉菜单、自绘右键菜单、Tooltip、通知与模态框均正确覆盖插件页无遮挡；状态栏简显 `<插件目录>://<路由>`、悬停显完整 URL 且编辑双向匹配；覆盖跨源受控握手、跨源 `scwc-asset://` 字体／ES 模块／样式加载、同窗跨组移动不重载、跨窗拖出重建与文档换代；验证主帧 `will-navigate`、插件子帧 `will-frame-navigate` 与 `will-redirect` 拦截及外部链接转系统浏览器、`setWindowOpenHandler` 拦截、帧换代或销毁时撤销旧 `MessagePort` 与主进程授权并令旧文档请求失效、高危设备权限默认拒绝、`will-download` 写入默认下载目录并接入通知 |
+| 视图层、协议与前端护栏 | 正式包验收工作区级 `Session`（在每个工作区 `Session` 实例上注册 `protocol.handle`、`registerSchemesAsPrivileged` 启用 `corsEnabled: true`）+ 自定义协议 `<iframe>`（`scwc-app://workbench/`、`scwc-asset://` 受控 CORS 响应、`scwc-plugin://<pluginHost>/` 规范映射及登记唯一性消歧、`@scwc/vite-plugin` 默认 `base: '/'`）及方案 B（`MessageChannel` 经工作台转发、子 frame 零 preload）下快速访问、下拉菜单、自绘右键菜单、Tooltip、通知与模态框均正确覆盖插件页无遮挡；状态栏简显 `<插件目录>://<路由>`、悬停显完整 URL 且编辑双向匹配；覆盖跨源受控握手、跨源 `scwc-asset://` 字体／ES 模块／样式加载、同窗跨组移动不重载、跨窗拖出重建与文档换代；验证主帧 `will-navigate`、插件子帧 `will-frame-navigate` 与 `will-redirect` 拦截及外部链接转系统浏览器、`setWindowOpenHandler` 拦截、帧换代或销毁时撤销旧 `MessagePort` 与主进程授权并令旧文档请求失效、高危设备权限默认拒绝、`will-download` 写入默认下载目录并接入通知；验证工作台严格 CSP 与插件页实用基线 CSP（放行 WASM／WebWorker／外链 `scwcutils`，禁止外部 `http(s):` 脚本），且正式包移除开发期本地 Vite HMR 放宽分支 |
 | 控制器分派 | 对事件、模板读取、`watch`、验证器和树控制器分别验证 A 专用优先，B 缺少同名注册时使用全局。A 的专用控制器抛错、超时、被拒绝或不支持调用类型时只返回该结果。验证来源文档的 `ui:` 控制器不会因窗口、文档或工作区变更被错误调用 |
 | 发布范围、默认值和恢复 | 对同一数据键依次发布全局 G1、A 的 A2、全局 G3。缺省或 `watchGlobal: false` 时，A 主子窗最终为 A2。开启时为 G3。全局订阅 B 始终收不到 A2，最终为 G3。分别覆盖首读、刷新、重连、慢消费者合并与 `emit(value)` 触发重读。迟到快照或旧版推送不能回退显示值 |
 | 撤销和文档身份 | 分别关闭 A、仅在 A 停用插件、换代后端，验证旧页面和工作区句柄、页面请求、订阅及端口失效。A 关窗后已受理的独立后台任务仍能以自身权限更新，B 继续接收有权内容。后端换代时旧任务记录进入终态，旧回调丢弃。仅关闭 A 子窗时，A 主窗继续使用 |
@@ -583,13 +593,13 @@ Windows 有窗口时使用 `query-session-end` 提前保存，`session-end` 作�
 | 默认未绑定的命令 | 新配置中，所有顶栏菜单动作与未绑定桌面命令均可在命令模式搜索执行，快捷键设置中显示未绑定。分别验证自定义绑定、长期工作区覆盖、恢复跟随全局和显式禁用。覆盖「重新打开已关闭的工作区」（仅当存在未打开且带恢复标记的工作区时可用）、从子窗打开数据管理、聚焦已打开的工作区，以及当前窗口只有一个、多个或没有可用相邻分栏的情况。 [桌面命令](core-changes.md#默认未绑定的桌面命令) |
 | 通信与运行恢复 | 覆盖写／执行类 `202 Accepted` 与查询／轮询／取消同步 `200 OK`、内存预算背压与异常熔断、任务取消、渲染器崩溃和重连后查询原请求结果。核对系统休眠／唤醒事件透传与受控防休眠开关 |
 | 最近关闭标签 | 主子窗共享本次会话的缓存，渲染器刷新可继续查询、恢复和删除。关闭并重开、异常退出后重启、打开复制件及从归档导出再打开，均从空列表开始 |
-| 归档信任、只读、占用与冲突 | 覆盖 `workspaceId` + 敏感字段摘要信任校验（含复制件摘要匹配静默分配新 `workspaceId` 与信任、未知或摘要不匹配弹窗确认、仅原路径缺失时询问继承或新建、版本升级后按旧 `trustSchemaVersion` 静默升级摘要）；覆盖版本只读优先于权限只读（版本只读仅允许逐字节原样导出复制、禁提权；权限只读支持导出到与受限提权）；覆盖父目录 `fs.watch` 防抖、同目录临时文件 + `fsync` + 末刻复核 + 原子替换与最多一份最新健康备份；核对按原因分流（外部占用「重试／另存为」、移动或删除「原位置重新保存」、外部修改暂存后续修改并提供「按外部修改重启／另存当前修改为新工作区／恢复修改前」及关窗原生模态框、用户界面绝不出现“哈希”字样） |
+| 归档信任、只读、占用与冲突 | 覆盖 `workspaceId` + 封闭 4 项敏感字段摘要信任校验（含 JSON5 逻辑值规范化使纯排版／注释不误报、插件 `location` 排除、复制件摘要匹配静默分配新 `workspaceId` 与信任、未知或摘要不匹配弹窗确认、仅原路径缺失时询问继承或新建、版本升级按 `trustSchemaVersion` 安全门禁：仅整包未变或新增敏感字段为安全默认值时静默升级，否则弹窗确认）；覆盖版本只读优先于权限只读（版本只读仅允许逐字节原样导出复制、禁提权；权限只读支持导出到与受限提权）；覆盖父目录 `fs.watch` 防抖、同目录临时文件 + `fsync` + 末刻复核 + 原子替换与最多一份最新健康备份；核对按原因分流（外部占用「重试／另存为」、移动或删除「原位置重新保存」、外部修改暂存后续修改并提供「按外部修改重启／另存当前修改为新工作区／恢复修改前」及关窗原生模态框、用户界面绝不出现“哈希”字样） |
 | 数据管理分类与失联清理 | 验证四个根节点、前三类按功能进入和按数据类型分页。全局项与有数据的长期区项正确显示，长期区有路径和归档更新时间，含待清理的临时区均隐藏。确认路径缺失后，删除该类数据保留其他类型及登记。删除整条登记按 UUID 清理关联项，失败可重试。覆盖路径恢复、同路径退役登记、权限不足、磁盘离线及后台任务仍在使用目录 |
 | 插件数据管理与开发模式 | 已安装及已卸载但有残留的插件均可定位，逐项清理只影响选定数据（含单插件 `config-plugins.sqlite` 与按源清理工作区 `Session`）。核对开发者模式下外部开发目录登记、标签右键 DevTools、前端热重载，以及移除外部开发插件绝不删除外部源码目录 |
 | 开机启动、会话恢复与配置联动 | 覆盖 `startup.launchOnLogin` 与长期工作区 `autoStartOnLogin`（临时区固定 `false` 灰显）固定开机自启；核对打开即标恢复、仅手动关闭清标记、冷启动（含手动重启与直点 `.exe`/`.app`）恢复带标记区且失效项静默清标记不提示、应用未启动时双击 `.scwc` 仅开该区且不移除其他恢复标记、应用已启动时重开 `.exe`/`.app` 三端统一（含 macOS 阻止默认行为）执行「主窗口优先 + MRU + 仅带起同组当前桌面非最小化子窗」或当前桌面无窗时新建空临时区；验证配置联动锁定与全局配置损坏先形成待确认修复结果（不静默覆写原文件） |
 | 存储换址和用户切换 | 固定定位文件 `paths.json` 始终留在当前用户默认固定路径且不可移动；`<configDir>`（仅 `settings.json5` 与 `config-plugins.json5`）与 `<dataDir>`（Windows 默认 `%LOCALAPPDATA%\SCWC\data\`，含 `registry/installation.json`）彻底解离并支持各自独立换址。覆盖 `<dataDir>` 完整受管子目录迁移（含 `registry/`、`global/`、`workspaces/`、`plugin-data/`、`backups/` 及未单独指定时的 `plugins/`，不连带移动 `<configDir>` 或 `browserExtensionDir`，仅清理原根已迁走的受管目录而不删非受管未知文件；单独修改 `browserExtensionDir` 弹出浏览器重加载引导）、存储离线、失败保留旧定位、切换账号。原工作区三个目录 UUID 保持一致 |
 | 归档体积和历史 | 连续执行命令或接收通知时只增长外部记录。逐字节导出不携带历史，确认移动后原历史仍可读，复制先有独立空历史。清空缓存后终端历史为空，通知、任务、恢复副本和页面持久登录仍存在 |
-| 插件包管理 | 目录与两种 ZIP 结构可导入，导出包可再导入。验证缺根、重名、无效条目、缺依赖、重复安装确认、导入失败保留旧版本。验证插件删除默认保留数据、选删后只清除受管数据，以及后台任务与重载的竞态 |
+| 插件包管理 | 目录与两种 ZIP 结构可导入，导出包可再导入。验证缺根、重名、无效条目、缺依赖、重复安装确认、导入失败保留旧版本，以及 `scwc.pluginApiVersion: 3` 静态兼容性判定（缺失／旧版 `< 3`／未来版本 `> 3` 导入与替换拒绝，已存在旧插件标为「接口不兼容」禁用态、不拉起后端且保留数据）。验证插件删除默认保留数据、选删后只清除受管数据，以及后台任务与重载的竞态 |
 | 临时目录清理 | 仅手动关临时区主窗先弹原生模态框问导出／放弃，放弃或导出后回收三个 UUID 目录；应用级退出与手动重启保留带恢复标记临时区；活跃任务结束后继续回收，启动补清无论是否启动该临时区均跳过所有带恢复标记临时区。核对工作区共用 `Session` 和原任务的输入请求均按临时登记生命周期处理，全局历史仍可查 |
 | 工作区文件、更新与诊断 | 核对 `.scwc` 归档预算上限（16 MiB 总量、单条目预算、v1 仅 3 条目且拒 ZIP64、v2+ 版本只读忽略未来未知条目）、短期防抖+长期节流和即时保存、长期导出逐字节一致、临时导出和同文件别名。拖拽文本文件自动开标签、不锁文件且外部编辑自动刷新。受管编辑打开全局与当前工作区配置时校验无效项键值同低亮、锁定项仅值低亮、缺必填字段双位置红叹号及保存／关窗拦截三选一；核对 GitHub Release 四档更新（Win NSIS 静默安装、macOS 有证书 `.zip` 原生更新与无证书 DMG 挂载监测回退、Linux AppImage 替换）、更新重启前在途任务确认与工作区自动恢复，以及崩溃日志启动提醒／导出删除、诊断包三层允许清单（插件配置未标默认敏感、按插件与单项两级原子化勾选且允许手动选敏感项、配置项含插件条件联动均导出实际生效值、通用路径/URL 脱敏兜底）与日志缓冲降频写入 |
-| 原生桌面与浏览器 | Windows、macOS 待实机验证原生窗口控件融合、各区域独立缩放、固定内置自绘上下文菜单（隐藏 macOS 原生菜单选项）、`dialog.showMessageBox` 原生关于弹窗与阻塞模态框、文件菜单（`Mod+N` 先选文件再建新窗、四段最近工作区含 20 项中间省略路径／点击检查置灰／快速访问悬停单条清理／清除历史不删临时区和业务数据）、子窗首次拖出提示框及不可编辑不再提示、文件关联、`scwc://` 纯只读白名单深链与单实例转发、手动切换至主窗桌面、只提升同桌面子窗且无提示、系统登录、重启、关机、虚拟桌面被删除、外接屏移除和拖出标签失败。Linux 待查常用发行版文档。验证 Chromium 系扩展 Native Messaging（启动幂等自注册清单、`allowed_origins` 来源隔离与多 ID 共存、未启动应用仅错提示；Firefox 正式支持后置）、快速访问自定义安装向导（默认浏览器置顶、Firefox／Safari 灰显、快速探测排序、自动复制路径、Chrome／Edge 直开按钮与按版本启动静默升级／高于警告）、油猴 `GM_xmlhttpRequest`（`X-SCWC-Protocol`、旧版本 `426`、仅拒 `OPTIONS` 预检、专用指纹探测、权威 `server.port` 单真源与纯内存临时手动指定端口状态机及内置/下发配置同页合并），以及 GitHub Actions 自动化测试与构建。 [客户端验收](core-changes.md#5-首版验收) |
+| 原生桌面与浏览器 | Windows、macOS 待实机验证原生窗口控件融合、各区域独立缩放、固定内置自绘上下文菜单（隐藏 macOS 原生菜单选项）、`dialog.showMessageBox` 原生关于弹窗与阻塞模态框、文件菜单（`Mod+N` 先选文件再建新窗、四段最近工作区含 20 项中间省略路径／点击检查置灰／快速访问悬停单条清理／清除历史不删临时区和业务数据）、子窗首次拖出提示框及不可编辑不再提示、文件关联、`scwc://` 纯只读白名单深链与单实例转发、手动切换至主窗桌面、只提升同桌面子窗且无提示、系统登录、重启、关机、虚拟桌面被删除、外接屏移除和拖出标签失败。Linux 待查常用发行版文档。验证 Chromium 系扩展 Native Messaging（启动幂等自注册清单、`allowed_origins` 来源隔离与多 ID 共存、桥接经 Named Pipe／`0600` UDS 连接主进程与多连接 `connectionId` 隔离、1 MiB 上限下适配器层透明自动分片且插件无感知、主进程重启断连恢复、未启动应用仅错提示；Firefox 正式支持后置）、快速访问自定义安装向导（默认浏览器置顶、Firefox／Safari 灰显、快速探测排序、自动复制路径、Chrome／Edge 直开按钮与按版本启动静默升级／高于警告）、油猴 `GM_xmlhttpRequest`（`X-SCWC-Protocol`、旧版本 `426`、仅拒 `OPTIONS` 预检、专用指纹探测、权威 `server.port` 单真源与纯内存临时手动指定端口状态机及内置/下发配置同页合并），以及 GitHub Actions 自动化测试与构建。 [客户端验收](core-changes.md#5-首版验收) |

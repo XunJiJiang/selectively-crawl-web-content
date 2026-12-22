@@ -63,8 +63,8 @@
 | 导出插件 | 从已安装插件生成一个可重新导入的 ZIP，`package.json` 位于 ZIP 根。包含插件代码、必需资源及可随包交付的依赖和页面产物。受管工作区、插件配置、业务数据库、凭据、缓存和日志各按其原归属管理。若所选安装内存在无法确认归属的私有文件，先列明需要排除或人工处理的项 |
 | 删除插件 | 选择插件并确认。默认删除受管安装及其构建输出，可同时选择按数据管理的「删除该插件全部数据」规则清理。保留的数据可在数据管理页单独清理 |
 
-- 导入前先确定并校验包根、`package.json` 和当前插件契约所需的入口。按相同的目录边界检查拷贝和解包，拒绝越界路径、链接、重复或在目标文件系统冲突的名称。限制条目数和解包体积，在同一安装根的暂存位置验证后发布，失败清理暂存。安装根位置由宿主决定。导入阶段只读取包信息和复制文件，启用或显式构建时才进入现有执行及信任流程。缺依赖或运行环境不兼容时报告具体原因。导出时排除已登记的数据及缓存、日志、真实 `.env` 和本机配置。
-- 现有加载器以安装目录名作为 `pluginId`，`package.json.name` 仅可为缺少安装身份的包提供候选。为避免含大写字母、下划线、中文或超长字符的目录名破坏 `scwc-plugin://` 标准 URL Host 规范（RFC 1035 单段上限 63 字节且大小写折叠），核心在安装登记中为每个 `pluginId` 派生并保存唯一的规范协议 Host **`<pluginHost>`**：格式为 **`<安全小写 ASCII 前缀（最多 24 字符）>-<SHA-256 前 16 位小写 hex>`**（纯非 ASCII 目录回退前缀 `plugin-`，总长不超过 41 字符，仅含 `[a-z0-9-]`），既保持肉眼可辨识又绝对唯一、永不碰撞。应用导出的 ZIP 用单独的包清单记下原插件 ID，便于重新导入同一身份。导入其他包时优先用所选包根目录名，平铺 ZIP 缺少目录时再使用合法化的包名候选。插件管理在发布前显示最终 ID，拒绝路径名冲突。来源声明只用于提出候选身份，重复 ID 按显式替换或重新安装处理。 [现有加载器](../../../projects/server/plugin/load.ts)
+- 导入前先确定并校验包根、`package.json`（含静态接口版本声明 `scwc.pluginApiVersion`）和当前插件契约所需的入口。按相同的目录边界检查拷贝和解包，拒绝越界路径、链接、重复或在目标文件系统冲突的名称。限制条目数和解包体积，在同一安装根的暂存位置验证后发布，失败清理暂存。安装根位置由宿主决定。导入阶段只读取包信息和复制文件，启用或显式构建时才进入现有执行及信任流程。桌面插件新契约采用整型主版本 **`3`**（区别于旧版 `apiVersion: 2`），在导入或更新替换阶段校验 `scwc.pluginApiVersion`：缺失或 `< 3` 判定为「旧版未迁移插件」，`> 当前宿主支持版本` 判定为「需要升级桌面应用」，均直接拒绝导入或替换并明示版本差异（替换失败时保留原可用安装）。对已存在于安装目录或开发者外部目录的不兼容插件，在扫描、启用或重载时标记为「接口不兼容」禁用态、明确提示原因并禁止拉起 `utilityProcess` 后端，同时完整保留其既有配置与受管数据待迁移更新后恢复启用。缺依赖或运行环境不兼容时同样报告具体原因。导出时排除已登记的数据及缓存、日志、真实 `.env` 和本机配置。
+- 现有加载器以安装目录名作为 `pluginId`，`package.json.name` 仅可为缺少安装身份的包提供候选。为避免含大写字母、下划线、中文或超长字符的目录名破坏 `scwc-plugin://` 标准 URL Host 规范（RFC 1035 单段上限 63 字节且大小写折叠），核心在安装登记中为每个 `pluginId` 派生并保存规范协议 Host **`<pluginHost>`**：格式为 **`<安全小写 ASCII 前缀（最多 24 字符）>-<SHA-256 前 16 位小写 hex>`**（纯非 ASCII 目录回退前缀 `plugin-`，总长不超过 41 字符，仅含 `[a-z0-9-]`），在常规规模下高度抗碰撞，并由本机安装登记（`<dataDir>/registry/installation.json`）保证唯一性——登记新插件时若极端情况下发生 `pluginHost` 冲突，依次追加短数字后缀（如 `-2`、`-3`，总长不超过 63 字节）完成确定性消歧。应用导出的 ZIP 用单独的包清单记下原插件 ID，便于重新导入同一身份。导入其他包时优先用所选包根目录名，平铺 ZIP 缺少目录时再使用合法化的包名候选。插件管理在发布前显示最终 ID，拒绝路径名冲突。来源声明只用于提出候选身份，重复 ID 按显式替换或重新安装处理。 [现有加载器](../../../projects/server/plugin/load.ts)
 - 新插件导入成功后全局和各工作区默认禁用。命中已安装插件 ID 时先显示现有与导入版本，确认替换并重新核验安装信任后才可启用，保留该 ID 的本机设置及数据映射。旧后端仍有任务时先完成正常停用与收尾，无法安全释放时保留原安装。曾被删除的同 ID 插件可在重新安装后关联保留的数据，是否启用及新包信任须另行确认。用暂存文件生成导出包，写入完再替换目标。 [插件启用](#插件启用)
 - 删除时先阻止新任务，向用户报告仍在运行的任务，并按现有关闭或取消流程释放插件宿主、页面分区、订阅和授权。确认后先移出安装目录的可发现范围，再更新安装与信任记录，最后按选项调用数据管理的同一清理服务。失败保留可见的待清理状态供重试。工作区保存的旧引用显示缺失插件，重装后按原 ID 处理。用户自选路径和源码中仍在使用的外部插件目录不进入自动删除范围。 [数据管理](desktop-design.md#数据管理)
 
@@ -127,7 +127,13 @@
 | 浏览器扩展（首版主力支持 **Chromium 系**；**Firefox 正式支持与 Safari 暂缓**，Firefox 待后续接入 Mozilla AMO 签名 XPI 发布与升级链路后正式纳入） | **Native Messaging**（`browser.runtime.connectNative`），桌面应用提供轻量本机宿主桥接程序并在启动时幂等自注册清单；免端口、免令牌、按扩展 ID 白名单（`allowed_origins`）做来源隔离，彻底隔绝普通网页与无关扩展（注：公开 RSA `"key"` 仅用于固定本地未打包扩展 ID，不构成防同用户权限本机恶意进程或伪造本地扩展的密码学发行者认证，威胁模型与回环 HTTP 一致；`allowed_origins` 为数组，未来上架商店版时直接追加商店扩展 ID 共存）。桌面应用未启动时桥接程序仅返回错误通知，**不自动拉起应用** | 通过 Native Messaging 持久双向通道直接推送任务完成结果与主动通知 |
 | 油猴脚本 | 继续通过 **`GM_xmlhttpRequest`** 访问桌面应用的本机回环 HTTP 监听（默认端口 `3200`，支持冲突提示、有界自增重试与免重启热重绑） | 通过 `GM_xmlhttpRequest` 按任务 ID／游标获取异步执行结果与主动通知（避免网页内直连 WebSocket 被站点 CSP 拦截） |
 
-- **统一契约与适配器模式**：所有浏览器业务接口统一采用**固定请求结构**（包含显式请求类型 `type` 与可扩展载荷）、**统一返回结构**、**统一错误码与错误信息规范**。核心与客户端通过桥接／适配器层屏蔽 Native Messaging 与回环 HTTP 的传输差异，尽量一次性固定调用和注册方式，降低长期维护成本。
+- **统一契约与适配器模式**：所有浏览器业务接口统一采用**固定请求结构**（包含显式请求类型 `type` 与可扩展载荷）、**统一返回结构**（显式携带逻辑状态 `status: 'accepted' | 'ok' | 'error'` 及 `requestId`／`taskId`）、**统一错误码与错误信息规范**。核心与客户端通过桥接／适配器层屏蔽 Native Messaging 与回环 HTTP 的传输差异，尽量一次性固定调用和注册方式，降低长期维护成本。
+- **Native Messaging 宿主桥接与 Electron 主进程通信契约**：
+  1. **本机 IPC 端点**：Electron 主进程监听单实例本机 IPC 端点——Windows 使用当前用户级 Named Pipe（含用户／安装标识，启用拒绝远程客户端访问），macOS／Linux 使用用户私有目录下的 Unix Domain Socket（文件权限 `0600`，启动前清理失效旧 socket）。浏览器通过 `connectNative` 拉起轻量桥接进程后，桥接进程直连该端点；若连接失败（桌面应用未启动），桥接进程立即向扩展返回「桌面应用未运行」错误消息并退出，不自动拉起应用。
+  2. **本机访问边界**：沿用既定同用户威胁模型——通过 OS 用户级权限（Unix `0600`／Windows 当前用户 DACL + 禁止远程连接）隔离跨用户与远程访问，叠加清单 `allowed_origins` 隔离普通网页与无关扩展；不做同用户进程间的重型密码学鉴权。
+  3. **多连接协调与异常恢复**：主进程为每个桥接连接（多浏览器并发或扩展重连）分配独立 `connectionId`；请求-响应严格按 `connectionId + requestId` 原路回传，主动通知与配置变更推送向所有活跃桥接连接转发。主进程退出或重启时，桥接进程检测管道 EOF 后向扩展回报断连并自行退出；桥接异常退出或扩展 Service Worker 休眠重建时，由扩展在下次交互或受控退避策略下重新 `connectNative`。
+  4. **Native Messaging 1 MiB 单条消息上限与透明自动分片**：Chromium Native Messaging 协议对 **Host → 扩展单条消息存在 1 MiB 硬限制**（扩展 → Host 为 64 MiB，由浏览器内核强制执行，超限会直接断开 Native Port）。**分片与重组对插件后端及业务层完全透明**：插件可直接发送大数据，**无需感知或参与任何分片处理**；分片仅由 Native Messaging 传输适配器层（核心／桥接进程 ↔ 浏览器扩展适配器）自动完成——单条序列化载荷超过安全阈值（如 `768 KiB`）时，自动按统一分片帧结构（`chunkId`、`index`、`total`）逐帧拆发并在接收端重组，单次响应总体积仍受既有全局内存字节预算与背压约束（油猴经回环 HTTP `GM_xmlhttpRequest` 通信不受 1 MiB Native Messaging 协议限制，无需分片）。
+  5. **统一逻辑状态与 HTTP 状态码映射**：Native Messaging 通道直接传输带逻辑状态（`accepted` / `ok` / `error`）的统一响应体；回环 HTTP 适配器在此基础上分别映射为 HTTP `202 Accepted`、`200 OK` 与 `4xx`/`5xx`，业务处理器与插件无需感知通道差异。
 - **回环 HTTP 安全边界与协议版本切换（防普通网页跨源访问）**：
   1. 所有浏览器业务接口**统一仅使用 `POST` + `Content-Type: application/json`**，移除所有会产生业务或渲染副作用的 `GET` 接口；站点来源 `Origin` 信息不再放入 URL 查询参数中，油猴脚本与浏览器扩展均改由**自定义请求头或 JSON 请求体**携带来源信息；
   2. **协议头改用 `X-SCWC-Protocol`**（语义为通信协议／请求结构版本号，与产品语义版本号解耦；缺头或非法值直接拒绝）；当服务端收到旧版 `X-SCWC-Version` 语义化产品版本号时，明确返回 **`426 Upgrade Required`** 升级提示；**新版油猴脚本与浏览器扩展无需兼容旧版远程独立核心**；
@@ -152,9 +158,9 @@
     3. 尝试 `portHistory` 中的其余历史成功端口（按成功日期倒序）；
     4. 以 `configuredPort`（缺省 `3200`）为基准，按与桌面核心端口被占用时**完全一致的有界端口自增重试规则**（依次递增，最多尝试 +20，上限 65535）逐个探测，直到命中返回合法 SCWC 指纹的端口；命中后将实际端口更新至 `portHistory` 队首，并按核心返回的 `server.port` 刷新本地 `configuredPort`。
   - 若有界探测全部耗尽仍未发现端口，向用户提示「桌面应用可能未启动监听端口，请手动启动或检查端口」。**桌面应用端提供「重试监听」与修改权威 `server.port`（热重绑）功能；油猴脚本端提供「重试连接」与上述「临时手动指定端口」功能**。
-- **立即响应（`202 Accepted`）与同步查询区分**：
-  - **写／执行类异步业务任务**（网页采集、插件事件触发、树移动等）：服务端先校验参数与权限并**立即返回 `202 Accepted`**（附带 `requestId`／任务标识），随后交由各匹配插件的独立进程异步执行；不再同步阻塞连接或长期占住通信槽位；
-  - **只读查询、配置读取、轮询任务结果、拉取通知游标与取消任务**：采用**同步返回 `200 OK`**，避免结果查询再次进入异步队列；
+- **立即响应（逻辑状态 `accepted`／HTTP `202 Accepted`）与同步查询（`ok`／HTTP `200 OK`）区分**：
+  - **写／执行类异步业务任务**（网页采集、插件事件触发、树移动等）：服务端先校验参数与权限并**立即返回逻辑状态 `accepted`**（回环 HTTP 映射为 `202 Accepted`，附带 `requestId`／任务标识），随后交由各匹配插件的独立进程异步执行；不再同步阻塞连接或长期占住通信槽位；
+  - **只读查询、配置读取、轮询任务结果、拉取通知游标与取消任务**：采用**同步返回逻辑状态 `ok`**（回环 HTTP 映射为 `200 OK`），避免结果查询再次进入异步队列；
   - 任务完成后按上述各自客户端通道回传最终结果、状态更新或通知；
   - 结合**基于内存字节预算的全局背压与异常突发熔断／告警**（取消小额度固定业务上限，避免失控请求拖垮主进程）；
   - **扩展与油猴的 JSON 配置界面需支持异步任务状态表达**：未收到最终结果的任务显示加载动画或进度条，收到结果后再更新控件内容或弹出通知。
@@ -179,12 +185,12 @@
   - 桌面版下油猴脚本与浏览器扩展的运行均强依赖于本地桌面应用，**不再在浏览器端持久化业务站点配置或跨端全局设置**，避免离线多端冲突与合并复杂度。
   - 浏览器扩展与油猴脚本在打开弹窗／页面或切换站点时直接向桌面核心请求配置，修改后直接提交核心写入 `<dataDir>/global/config-website.sqlite`，并由核心向其他已连接客户端同步推送变更；桌面应用未启动时仅提示应用未运行，不提供离线编辑保存。
   - **`config-website.sqlite` 双表结构**（原 `userscript-config.sqlite` 改名并升级结构）：
-    1. **`global_config(key TEXT PRIMARY KEY, updated_at TEXT NOT NULL, value_json TEXT NOT NULL)`**：统一存储跨站点共享的浏览器端业务偏好，包括 **`notify.placement`**（通知位置，配合当前聚焦页通知展示）与 **`theme`**（外观主题）；按 `key` 分行并各自维护 `updated_at`，方便后续扩展且避免无关项互覆。**端口不存入本表**——权威监听端口唯一归属 `<configDir>/settings.json5` 的 `server.port`，核心在连接发现/配置响应中单向下发；
+    1. **`global_config(key TEXT PRIMARY KEY, updated_at TEXT NOT NULL, value_json TEXT NOT NULL)`**：统一存储跨站点共享的浏览器端业务偏好，包括 **`notify.placement`**（通知位置，配合当前聚焦页通知展示）与 **`theme`**（外观主题）；**桌面工作台（`settings.json5`／`.scwc`）与浏览器端（`config-website.sqlite`）各自独立，同名不同作用域**。按 `key` 分行并各自维护 `updated_at`，方便后续扩展且避免无关项互覆。**端口不存入本表**——权威监听端口唯一归属 `<configDir>/settings.json5` 的 `server.port`，核心在连接发现/配置响应中单向下发；
     2. **`website_configs(website TEXT PRIMARY KEY, updated_at TEXT NOT NULL, value_json TEXT NOT NULL)`**：按规范 HTTP(S) `origin` 存储每站配置（`version: 2`），**彻底移除内嵌 `data.config`**，保留 **`items`**、**`window`**（`pos`、`minimized`、`selectionExpanded`，浮窗坐标按站点保存）、**`plugin`**（`expanded`、`activeTab`）与 **`controls`**（含 `v2:config:` 站点配置绑定，服务端普通写入继续事务保护已确认的绑定项）。
 - **彻底移除连接令牌（Token）及废弃字段**：
   - 全面删除 `api.token`、Bearer 鉴权头、令牌输入框、令牌变更事件、`api.host`（油猴固定访问本机回环 HTTP）、已废弃的 `plugin.refreshRule` 与扩展旧 MV3 WebSocket 监听键（`scwc.extension.notification-watches.v1`）；扩展改走 Native Messaging 后无需任何地址、端口或令牌配置。清理日志绝不输出被删除的旧敏感值。
 - **浏览器端极简本地存储与旧数据清理**：
-  - **油猴脚本（`GM_setValue`）**：脱离网页可见的 `localStorage`，仅在 `GM_setValue` 中保存核心单向下发的 **`configuredPort`**、**历史成功端口缓存 `portHistory`**（最多 10 个，按日期倒序，不同步），以及运行期聚焦页通知投递队列与极少量本端抑制标记（临时手动指定端口仅存内存、不写 `GM_setValue`）；访问网页时按站点惰性删除残留的旧 `localStorage` 键及历史备份（包括 `__selective_crawl_config__`、`__scwc_website_config__`、旧路径副本、含旧 Token 的 `.before-2026-10-30` 及 `scwc.userscript.frame-settings.v1:*` 等）。
+  - **油猴脚本（`GM_setValue`）**：脱离网页可见的 `localStorage`，仅在 `GM_setValue` 中保存核心单向下发的 **`configuredPort`**、**历史成功端口缓存 `portHistory`**（最多 10 个，按日期倒序，不同步），以及运行期聚焦页通知投递队列与极少量本端抑制标记（临时手动指定端口仅存内存、不写 `GM_setValue`）；对网页中残留的旧 `localStorage` 键及历史备份（包括 `__selective_crawl_config__`、`__scwc_website_config__`、旧路径副本、含旧 Token 的 `.before-2026-10-30` 及 `scwc.userscript.frame-settings.v1:*` 等），按下方旧数据迁移与清理边界清单中确定的**方案 A 或方案 B**执行惰性清理。
   - **浏览器扩展（`browser.storage.local`）**：升级后首次后台初始化时直接删除旧站点配置（`scwc.extension.site.v1:*`）、旧全局设置（`scwc.extension.settings.v1`）与旧 WebSocket 监听键，不再在扩展侧持久化站点业务配置；仅保留扩展纯本地运行态与隐私项（本地通知历史 `scwc.extension.notifications.v1`、跨弹窗元素拾取临时草稿 `scwc.extension.selection.v1:<tabId>`、共存不再提示 `scwc.extension.coexistence.dismissed.v1`、弹窗临时导航及版本提示抑制）。未连上核心时的弹窗外观使用默认深色或系统主题兜底，连上核心后按 `global_config.theme` 生效。
 - **旧数据迁移与清理边界清单（独立脚本，不并入桌面应用）**：
 
@@ -192,7 +198,7 @@
 | --- | --- | --- | --- |
 | 旧站点配置库（**离线迁移**） | `data/scwc/userscript-config.sqlite` | 由**仓库内独立一次性命令行脚本**只读打开旧库，提取最新（优先非默认）`notify.placement` 写入 `global_config`、`theme` 置默认值，逐站将 `website_configs` 升级为 `version: 2`（彻底剥离 `data.config`、旧 Token 与 `refreshRule`，完整保留 `items`、`window.{ pos, minimized, selectionExpanded }`、`plugin`、`controls` 与原 `updated_at`），校验目标不存在后原子生成 `<dataDir>/global/config-website.sqlite` | 人工离线执行，**不打包进桌面应用、不在启动时自动运行** |
 | 无生产数据的旧核心库（**允许清理/重建**） | `data/scwc/plugin-config.sqlite`、`data/web/workbench.sqlite`、`data/terminal/state.json` 及旧 `writeData.ts` 产物 | 桌面版不做迁移；旧 `plugin-config.sqlite` 仅单插件实验过，直接删旧并按新表结构重建为各插件 `<dataDir>/plugin-data/<pluginDataId>/config-plugins.sqlite`；其余旧核心运行库与已废弃的 `writeData.ts`（`data.json` / `images/`）直接退役清理 | 切换桌面版时直接按新目录结构初始化 |
-| 浏览器本地旧配置副本（**升级清理**） | 扩展 `browser.storage.local` 旧键（`scwc.extension.site.v1:*`、`settings.v1`、WS 监听键）；油猴网页 `localStorage` 旧键及历史备份 | 升级后不再作为业务配置真源，直接清理旧键，仅保留客户端极简本地运行态 | **人工前置步骤**：在运行离线迁移脚本及升级新版扩展/油猴**之前**，先在旧版核心运行状态下访问需保留配置的站点完成最后一次同步（未同步的离线本地改动在升级清理时丢弃，不做复杂跨端核对程序）；清理分别在扩展升级后首次后台启动、油猴访问对应站点时执行 |
+| 浏览器本地旧配置副本（**升级清理：方案 A／方案 B 按旧库完整性选择**） | 扩展 `browser.storage.local` 旧键（`scwc.extension.site.v1:*`、`settings.v1`、WS 监听键）；油猴网页 `localStorage` 旧键及历史备份 | 升级后不再作为业务配置真源，仅保留客户端极简本地运行态。浏览器扩展在升级后首次后台初始化时直接清理旧键；**油猴脚本的旧 `localStorage` 清理提供方案 A 与方案 B 两种策略**（详见下方使用条件与规则） | **使用条件（执行旧库转换前人工核查）**：在运行离线转换脚本将 `userscript-config.sqlite` 转为 `config-website.sqlite` **之前**，由维护者检查旧数据库内已有站点数据的完整性——<br>• **方案 A（旧库数据确认完整时采用）**：油猴访问对应站点时直接惰性删除残留旧 `localStorage` 键及历史备份，不做在线回写核心，未同步的离线本地改动直接丢弃；<br>• **方案 B（检查发现旧库数据不完整、存在需靠浏览器本地兜底补回的站点时采用）**：油猴访问网站时先与桌面核心比较日期，再执行清理，严格遵守 4 条边界规则：① **桌面应用未启动或无法连通核心时不删除旧数据**，留待下次在线访问处理；② **仅采信已有合法 `updatedAt` 的 `version: 1` 规范快照**（`__scwc_website_config__` 及路径副本），**绝不调用 `updateLocalStorageFormat_2026_10_30` 生成当前时间戳**；早于 `2026-10-30` 无日期旧键、缺失／非法日期或 JSON 损坏数据不覆盖核心，直接判定可清理；③ **比较与写入规则**：核心无该站记录或严格满足 `local.updatedAt > core.updatedAt` 时，仅提取 `v2` 业务字段（`items`、`window`、`plugin`、`controls`，剥离 `data.config` 与旧 Token，事务内保留核心 `v2:config:` 绑定控件保护）写入核心，日期相同或更旧时保留核心版本；④ **写入核心失败（网络／服务异常）时不删除旧数据**，保留待下次访问重试；仅当确认无需写入、写入核心成功或旧数据损坏不可恢复时才删除该站点全部旧 `localStorage` 键及备份 |
 | 插件业务数据与外部路径（**原样保留**） | 插件私有业务文件、用户明确指定的外部保存路径 | 不参与桌面自动清理或强制迁移，由对应插件与用户自行维护 | 始终保留 |
 
 [油猴启动](../../../projects/user-script/src/migrate.ts) · [历史迁移链](../../../projects/shared/utils/updateLocalStorage.ts) · [扩展存储](../../../projects/browser-extension/src/storage.ts) · [扩展持久键](../../../projects/browser-extension/src/model.ts) · [站点同步契约](../../../projects/shared/userscript-config-schema.ts) · [原站点配置库](../../../projects/server/user-script/config.ts)
@@ -203,7 +209,8 @@
 - 多窗并发执行、创建终端、取消、应用重开与导出时，核对全局顺序、工作区历史隔离（按 `workspaceId` 关联）和种子拷贝语义；确认 `plugin enable/disable`、`exit`、`restart` 已禁用且不显示，`server info` 输出扩展应用信息。
 - 验证核心全局通知、插件全局通知以及插件停用后的工作区历史。覆盖主子窗共享、关闭后页面调用失效、后台通知静默保存和重开只读历史、全局读状态同步、清除已读及绑定日志归属。从 A 发起一次构建和一次本区业务操作，核对两者的存储、B 的可见性和退出确认中的发起区。获准独立执行的任务关窗后沿用原作用域，真正卸载时核对完成、取消或中断记录。
 - 覆盖手动关闭临时区主窗口（含弹窗询问导出或放弃）、应用级退出保留恢复标记、后台任务延迟清理和启动补清（跳过所有带有会话恢复标记的临时区），核对源自临时区的全局记录仍可读取。核对逐插件空闲配置的缺省与联动锁定、等待输入仍在运行、待答结束后宽限卸载以及新窗口与卸载竞态。
-- 在真实浏览器环境验证：Chromium 系扩展通过 Native Messaging（按 `allowed_origins` 来源隔离，未启动应用仅错提示不拉起应用；Firefox 正式支持与 Safari 均后置）实现无端口通信与异步结果推送；油猴仅在顶层窗口运行（不再于 `iframe` 中挂载），通过 `GM_xmlhttpRequest`（`POST + application/json + 必填 X-SCWC-Protocol`、来源改走自定义头/请求体、旧 `X-SCWC-Version` 返回 `426`）通信与普通网页 `OPTIONS` 预检隔离；验证端口权威真源唯一在 `settings.json5` 的 `server.port`（核心自增退避端口绝不回写）、油猴 `GM_setValue` 仅存 `configuredPort` 与 `portHistory`（最多 10 个，不同步）、以及纯内存临时手动指定端口全套交互（按钮显式提交、组级未提交检查、提交后清空与提示、探测中失败从中断处续探、连上后断连从头重探、已连接态探测失败不中断原连接、空闲失败态不死循环）；验证写/执行类 `202 Accepted` 与查询/轮询/取消同步 `200 OK`；页面控件状态归原页、通知在当前聚焦页展示插件/站点来源并支持点击跳转；`config-website.sqlite`（`global_config` + `website_configs` 双表，不含 `port`，含浮窗每站坐标）作为唯一业务站点配置真源由后端直接读写、扩展首次后台启动清理旧键、油猴惰性清理旧 `localStorage`，以及独立一次性迁移脚本完成 `userscript-config.sqlite` → `config-website.sqlite` 转换。记录浏览器、管理器版本和实际结果。
+- 在真实浏览器环境验证：Chromium 系扩展通过 Native Messaging（按 `allowed_origins` 来源隔离，桥接进程经 Windows Named Pipe／Unix `0600` UDS 连接主进程，多浏览器连接按 `connectionId` 独立路由、主进程退出／重启自动断连恢复，未启动应用仅错提示不拉起应用；大结果超过安全阈值由核心／桥接与扩展适配器层自动透明分片重组、插件无感知；Firefox 正式支持与 Safari 均后置）实现无端口通信与异步结果推送；油猴仅在顶层窗口运行（不再于 `iframe` 中挂载），通过 `GM_xmlhttpRequest`（`POST + application/json + 必填 X-SCWC-Protocol`、来源改走自定义头/请求体、旧 `X-SCWC-Version` 返回 `426`）通信与普通网页 `OPTIONS` 预检隔离；验证端口权威真源唯一在 `settings.json5` 的 `server.port`（核心自增退避端口绝不回写）、油猴 `GM_setValue` 仅存 `configuredPort` 与 `portHistory`（最多 10 个，不同步）、以及纯内存临时手动指定端口全套交互（按钮显式提交、组级未提交检查、提交后清空与提示、探测中失败从中断处续探、连上后断连从头重探、已连接态探测失败不中断原连接、空闲失败态不死循环）；验证统一逻辑状态（`accepted`／`ok`／`error`）在 Native Messaging 直传及回环 HTTP 下分别映射 `202 Accepted`／`200 OK`；页面控件状态归原页、通知在当前聚焦页展示插件/站点来源并支持点击跳转；`config-website.sqlite`（`global_config` + `website_configs` 双表，不含 `port`，含浮窗每站坐标，`notify.placement`／`theme` 与工作台独立）作为唯一业务站点配置真源由后端直接读写、扩展首次后台启动清理旧键、油猴按所选方案 A 或方案 B（验证离线不删、无日期不伪造当前时间、写入失败不删、`v2:config:` 保护）处理旧 `localStorage`，以及独立一次性迁移脚本完成 `userscript-config.sqlite` → `config-website.sqlite` 转换。记录浏览器、管理器版本和实际结果。
+- 验证插件静态接口版本判定契约（`scwc.pluginApiVersion: 3`）：缺失或旧版 `< 3` 与未来版本 `> 3` 在导入和更新替换时被明确拒绝并保留旧可用安装，已存在的旧插件在扫描／启用／重载时标为「接口不兼容」禁用态、不拉起 `utilityProcess` 并完整保留原配置与数据。
 - 验证侧边栏／底栏与脚本／扩展声明式 JSON 核心解析、校验、异步状态、单设置行多控件联动（`input` + 提交清空 `button` 与组级未提交检查）以及油猴内置设置与核心下发配置同标签页合并展示契约一致性（保留各宿主能力子集差异），以及桌面发行包与开发启动命令仅提供应用内终端。应用管理范围以外的插件业务路径按各插件的存储契约决定。
 
 ## 6. 插件工作区上下文
@@ -212,7 +219,7 @@
 
 桌面插件的 `onLoad(logger, globalContext)` 由宿主注入当前插件后端实例专属的 `GlobalContext`。所有全局注册方法都由该对象或其命名空间提供。插件可在回调中保留它，通过 `globalContext.onWorkspacesChanged(listener)` 取得获准使用的 `WorkspaceContext`，订阅返回注销函数。调用桌面业务 API、实时通道、声明式后端控制器和命令时，宿主也在回调的请求上下文中提供已绑定的 `workspace`。共享后端按请求或已绑定对象使用它，来源页和窗口信息保留在本次请求中。油猴和浏览器扩展的请求继续接收站点上下文。 [现有加载与插件声明](../../../projects/server/plugins/plugin-env.d.ts) · [业务与实时回调](../../../projects/server/types/plugin-process.d.ts) · [命令与日志身份](../../../projects/server/types/task.d.ts)
 
-**桌面插件 SDK 与注册 API 允许破坏性变更，无需兼容旧版插件接口。** 旧插件迁移后方可使用新接口。首版可移除旧注册入口、别名和兼容适配层。下表的旧入口供迁移盘点，表中的新签名是设计约定。
+**桌面插件 SDK 与注册 API 允许破坏性变更，无需兼容旧版插件接口。** 桌面新契约定义整型插件接口主版本 **`3`**（区别于旧版运行期 `apiVersion: 2`），插件须在 `package.json` 中声明必填静态字段 **`scwc.pluginApiVersion: 3`**（若运行期导出 `apiVersion` 亦须保持一致）；宿主据此在导入、扫描、启用、更新与重载阶段执行兼容性判定，未迁移的旧插件禁止启动后端并保留原配置与数据。首版可移除旧注册入口、别名和兼容适配层。下表的旧入口供迁移盘点，表中的新签名是设计约定。
 
 | 对象 | 身份和可用能力 | 生命周期 |
 | --- | --- | --- |
