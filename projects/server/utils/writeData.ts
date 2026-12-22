@@ -1,3 +1,7 @@
+/**
+ * @deprecated 已废弃：旧版采集数据写入工具（`data.json` 与 `images/` 绝对路径写入逻辑）已不再使用。
+ * 保留文件仅作历史代码参考，新桌面插件应通过 `GlobalContext.paths` 管理自有数据，且本模块相关文件不纳入桌面迁移范围。
+ */
 import fs from 'fs';
 import path from 'path';
 import { v4 as uuidv4 } from 'uuid';

@@ -6,7 +6,7 @@
 
 ### 插件启用
 
-桌面宿主按工作区计算插件启用状态。长期工作区与临时工作区均可在各自的 `settings.json5` 中通过 `plugins.enablement` 显式启用或禁用插件；存在显式布尔值时优先使用它，缺键时读取全局 `plugins.enablement` 中的值，全局缺键则为 `false`。本机已安装插件均已通过安装信任，工作区启用属于正常启动逻辑，允许覆盖全局禁用并拉起插件后端。主窗和子窗共享该结果。打开的工作区有效启用时，核心启动或维持一个共享插件后端。已受理且未结束的独立后台任务可单独维持原后端，任务结束后按逐插件空闲策略处理。贡献展示、命令发现、补全、执行和订阅投递均按当前工作区的有效启用权限裁决，实际调用时重新核验。外部浏览器按站点处理，并同时检查 **全局启用** 和 **后端已就绪**；当某插件未启动时，浏览器不会拿到该插件的站点配置，因此仅当浏览器发起**网页抓取请求**且匹配该插件静态 `package.json` 的 `link-with`、同时该插件逐插件配置满足 `stopBackendWhenIdle: true` 且 `allowBrowserWakeBackend: true` 时，才由核心按需唤醒其后端。 [插件后端空闲时的保留](#插件后端空闲时的保留) · [关窗后的后台任务](#关窗后的后台任务)
+桌面宿主按工作区计算插件启用状态。长期工作区与临时工作区均可在各自的 `settings.json5` 中通过 `plugins.enablement` 显式启用或禁用插件；存在显式布尔值时优先使用它，缺键时读取全局 `plugins.enablement` 中的值，全局缺键则为 `false`。本机已安装插件均已通过安装信任，通过[工作区信任核验](desktop-design.md#外来-scwc-工作区信任机制)后的工作区启用属于正常启动逻辑，允许覆盖全局禁用并拉起插件后端。主窗和子窗共享该结果。打开的工作区有效启用时，核心启动或维持一个共享插件后端。已受理且未结束的独立后台任务可单独维持原后端，任务结束后按逐插件空闲策略处理。贡献展示、命令发现、补全、执行和订阅投递均按当前工作区的有效启用权限裁决，实际调用时重新核验。外部浏览器按站点处理，并同时检查 **全局启用** 和 **后端已就绪**；当某插件未启动时，浏览器不会拿到该插件的站点配置，因此仅当浏览器发起**网页抓取请求**且匹配该插件静态 `package.json` 的 `link-with`、同时该插件逐插件配置满足 `stopBackendWhenIdle: true` 且 `allowBrowserWakeBackend: true` 时，才由核心按需唤醒其后端。 [插件后端空闲时的保留](#插件后端空闲时的保留) · [关窗后的后台任务](#关窗后的后台任务)
 
 | 插件全局状态 | 后端就绪 | 浏览器结果 |
 | --- | --- | --- |
@@ -45,9 +45,12 @@
 | `<缓存根>/plugin-cache/<目录标识>/` | 插件 SDK 文件缓存的默认目录及可重建产物（注入 `GlobalContext.paths.cache`） |
 | `<日志根>/plugins/<目录标识>/` | 插件自身日志和无工作区归属的插件宿主诊断日志（注入 `GlobalContext.paths.logs`） |
 
-- 插件配置继续使用 SQLite 的定义、字符串 KV 及 revision 契约，数据库文件统一命名为 `config-plugins.sqlite`（与 `config-plugins.json5` 命名对齐）。因旧 `plugin-config.sqlite` 仅在单个插件中作过实验、尚未大范围使用，**桌面版不做旧库数据迁移**：直接删除旧文件并按新表结构重新生成各插件的 `config-plugins.sqlite`。核心设置仍由 `settings.json5` 和 `config-plugins.json5` 管理。 [现有配置服务](../../../projects/server/workbench/plugin-config.ts) · [核心数据库](../../../projects/server/workbench/storage.ts)
+- 插件配置继续使用 SQLite 的定义、字符串 KV 及 revision 契约，数据库文件统一命名为 `config-plugins.sqlite`（与 `config-plugins.json5` 命名对齐）。桌面插件配置定义新增两项契约能力：
+  1. **默认敏感标记（`sensitive?: boolean`）**：未显式标注敏感性的配置项**一律默认视为敏感（`true`）**，仅插件明确标记 `sensitive: false` 时才视为非敏感项，供设置页掩码与诊断导出原子化勾选使用；
+  2. **配置条件联动锁定**：插件注册的配置项之间同样支持与核心设置一致的声明式条件联动锁定机制（前置条件不满足时按声明的生效值执行、绝不改写底层存储值，设置表单灰显并提示原因，诊断导出输出**实际生效值**）。
+  因旧 `plugin-config.sqlite` 仅在单个插件中作过实验、尚未大范围使用，**桌面版不做旧库数据迁移**：直接删除旧文件并按新表结构重新生成各插件的 `config-plugins.sqlite`。核心设置仍由 `settings.json5` 和 `config-plugins.json5` 管理。 [现有配置服务](../../../projects/server/workbench/plugin-config.ts) · [核心数据库](../../../projects/server/workbench/storage.ts) · [配置联动锁定机制](desktop-design.md#配置联动锁定机制)
 - 插件页面的持久浏览器状态按**工作区**共用一个 Electron `Session`（通过 `session.fromPath` 绑定至 `<总数据根>/workspaces/<工作区目录 UUID>/browser-session/`），主子窗共享同一工作区会话；不同插件通过各自的 `scwc-plugin://<pluginHost>/` 独立自定义协议源天然隔离 Cookie、localStorage 与 IndexedDB，避免按「插件 × 工作区」创建过多独立 `Session` 带来的内存和文件锁开销。删除单个插件的持久页面数据时调用 `session.clearStorageData({ origin })` 按来源清理。HTTP 等可重建缓存另按缓存策略管理，清理缓存时保留 Cookie、localStorage 和 IndexedDB。临时工作区结束后清理其工作区会话目录。 [Electron Session](https://www.electronjs.org/docs/latest/api/session)
-- 各根目录按当前 OS 用户的启动路径配置解析。更改缓存或日志路径可重新创建目录。更改总数据路径时迁移受管插件数据及按默认规则派生的安装根。核心只清理登记在受管根下的真实目录，用户指定的外部业务文件保持由用户及插件管理。工作区导出只携带工作区自身设置及布局。 [文件位置与相对目录结构](desktop-design.md#文件位置与相对目录结构) · [核心采集写入工具](../../../projects/server/utils/writeData.ts)
+- 各根目录按当前 OS 用户的启动定位文件 `paths.json` 解析（`<configDir>` 与 `<dataDir>` 彻底解离，可各自独立换址）。更改缓存或日志路径可重新创建目录。更改总数据路径时，核心统一迁移受管子目录（含 `<dataDir>/plugin-data/` 整体及未单独指定 `plugins.installDir` 时的 `plugins/`）。**插件换址契约**：插件若希望使用核心提供的根目录迁移功能，在保存数据、缓存、日志等文件时必须通过核心注入的 `GlobalContext.paths` 获取根目录，并在自有索引中尽量保存相对路径、运行期再结合 `GlobalContext.paths` 拼接，不得自行硬编码绝对路径；插件写到受管目录外的路径及用户明确选择的外部业务文件不受核心迁移与自动清理管辖。旧采集写入工具 `projects/server/utils/writeData.ts`（及其 `data.json` / `images/` 绝对路径写入逻辑）已标记为废弃，不纳入桌面迁移范围。工作区导出只携带工作区自身设置及布局。 [文件位置与相对目录结构](desktop-design.md#文件位置与相对目录结构)
 
 ### 插件导入、导出和删除
 
@@ -87,7 +90,7 @@
 
 工作台通知和任务均使用 `scope: 'workspace' | 'global'`。安装、导入、卸载、构建、重载等应用级任务归全局，即使操作从某个工作区发起。工作区发起且结果归该区的命令或插件业务任务默认归本区。核心按入口及可信上下文确认显式全局请求的权限。全局任务有实际发起区时另记来源，供定位、后台输入和退出确认。作用域决定记录归属和可见性。后台执行取决于任务生命周期及授权。
 
-全局通知和任务存总数据目录，全局任务的发起区只保存必要的来源信息。工作区记录存该区的 UUID 数据子目录。长期工作区通过归档 `workspaceId` 找到本机登记，归档保存和确认移动沿用同一目录，独立副本使用自己的目录。临时区关闭时清理本区通知和任务。仍有获准后台任务时，保留对应目录到任务全部结束再清理，启动补清上一实例遗留的临时记录（跳过更新重启待恢复清单中的临时区）。由临时区发起的全局通知和任务仍按全局范围保留。 [本机归档登记](desktop-design.md#本机归档登记与会话缓存) · [插件工作区上下文](#6-插件工作区上下文)
+全局通知和任务存总数据目录，全局任务的发起区只保存必要的来源信息。工作区记录存该区的 UUID 数据子目录。长期工作区通过归档 `workspaceId` 找到本机登记，归档保存和确认移动沿用同一目录，独立副本使用自己的目录。临时区手动关闭主窗口时清理本区通知和任务。仍有获准后台任务时，保留对应目录到任务全部结束再清理，启动补清上一实例遗留的临时记录（无论本次是否要启动对应临时区，均跳过所有带有会话恢复标记的临时区）。由临时区发起的全局通知和任务仍按全局范围保留。 [本机归档登记](desktop-design.md#本机归档登记与会话缓存) · [插件工作区上下文](#6-插件工作区上下文)
 
 | 记录 | 工作台显示规则 |
 | --- | --- |
@@ -121,7 +124,7 @@
 
 | 客户端 | 传输通路 | 异步结果与通知获取 |
 | --- | --- | --- |
-| 浏览器扩展（首版支持 **Chromium 系 + Firefox**，Safari 暂缓） | **Native Messaging**（`browser.runtime.connectNative`），桌面应用提供轻量本机宿主桥接程序并注册清单；免端口、免令牌、按固定扩展 ID 白名单强认证，彻底隔绝普通网页。桌面应用未启动时桥接程序仅返回错误通知，**不自动拉起应用** | 通过 Native Messaging 持久双向通道直接推送任务完成结果与主动通知 |
+| 浏览器扩展（首版主力支持 **Chromium 系**；**Firefox 正式支持与 Safari 暂缓**，Firefox 待后续接入 Mozilla AMO 签名 XPI 发布与升级链路后正式纳入） | **Native Messaging**（`browser.runtime.connectNative`），桌面应用提供轻量本机宿主桥接程序并在启动时幂等自注册清单；免端口、免令牌、按扩展 ID 白名单（`allowed_origins`）做来源隔离，彻底隔绝普通网页与无关扩展（注：公开 RSA `"key"` 仅用于固定本地未打包扩展 ID，不构成防同用户权限本机恶意进程或伪造本地扩展的密码学发行者认证，威胁模型与回环 HTTP 一致；`allowed_origins` 为数组，未来上架商店版时直接追加商店扩展 ID 共存）。桌面应用未启动时桥接程序仅返回错误通知，**不自动拉起应用** | 通过 Native Messaging 持久双向通道直接推送任务完成结果与主动通知 |
 | 油猴脚本 | 继续通过 **`GM_xmlhttpRequest`** 访问桌面应用的本机回环 HTTP 监听（默认端口 `3200`，支持冲突提示、有界自增重试与免重启热重绑） | 通过 `GM_xmlhttpRequest` 按任务 ID／游标获取异步执行结果与主动通知（避免网页内直连 WebSocket 被站点 CSP 拦截） |
 
 - **统一契约与适配器模式**：所有浏览器业务接口统一采用**固定请求结构**（包含显式请求类型 `type` 与可扩展载荷）、**统一返回结构**、**统一错误码与错误信息规范**。核心与客户端通过桥接／适配器层屏蔽 Native Messaging 与回环 HTTP 的传输差异，尽量一次性固定调用和注册方式，降低长期维护成本。
@@ -133,11 +136,22 @@
 - **油猴运行范围与端口发现／重连机制**：
   - **仅限顶层窗口运行**：桌面版**不再支持在 `iframe` 页面中显示油猴脚本**（仅 `window.self === window.top` 挂载），移除原 `FrameSettingsController`、`showInChildFrames` 配置及父子帧同步链路。
   - **专用指纹发现接口**：桌面核心提供专用连接发现接口（`POST`，要求 `X-SCWC-Protocol`，返回带 SCWC 专用应用指纹的身份响应，避免误连同机其他服务）。
-  - **端口记录与探测顺序**：油猴仅在 `GM_setValue` 中持久化**上次连接时设置的／成功连接的 `port`**（与桌面核心有效监听端口同步）和**历史成功端口缓存**（按成功日期倒序，最多存储 10 个，**仅本端本地缓存、不参与同步**）。连接失败或端口变更后，油猴按以下顺序自动探测：
-    1. 尝试**上次连接时设置的／成功连接的端口**；
-    2. 尝试 `GM_setValue` 中的**历史成功端口缓存**（按成功日期倒序，最多 10 个）；
-    3. 按与桌面核心端口被占用时**完全一致的有界端口自增重试规则**（默认基准端口起依次递增，最多尝试 +20，上限 65535）逐个探测，直到命中返回合法 SCWC 指纹的端口；
-  - 若有界探测全部耗尽仍未发现端口，向用户提示「桌面应用可能未启动监听端口，请手动启动或检查端口」。**桌面应用端与油猴脚本端均提供「重试启动／连接端口」与「手动指定端口号」功能**。
+  - **端口权威真源与油猴本地缓存区分**：
+    - **权威配置端口（`configuredPort`）**：长期保存端口配置的**唯一真源**是 `<configDir>/settings.json5` 中的 `server.port`（默认 `3200`）。核心因端口冲突触发有界自增后得到的**运行期实际监听端口（`actualPort`）绝不回写 `settings.json5`**，也不再在 `config-website.sqlite` 中维护冗余 `port` 字段；
+    - **油猴 `GM_setValue` 持久化缓存**：仅保存**核心单向下发的权威配置端口 `configuredPort`**（连上核心后按核心返回的 `server.port` 更新）与**历史成功端口缓存 `portHistory`**（记录最近自动探测或正常连接成功的实际端口及最后成功时间，按成功日期倒序去重，最多 10 个，**仅本端本地缓存、不同步**）；
+    - **油猴临时手动指定端口（纯内存态、不落盘）**：油猴设置页提供临时手动指定端口输入框及右侧提交按钮，**仅本次运行期连接有效，绝不写入 `GM_setValue`（既不改 `configuredPort`，也不记入 `portHistory`）**：
+      - 输入框**不监听 `change` 或 `blur` 自动提交**，必须由用户**手动点击右侧提交按钮**触发校验（`1–65535` 整数）与提交；该配置组的组级值检查需检查输入框是否非空——有未提交内容时提示用户点击按钮提交或清空；
+      - 点击提交按钮校验通过后，**清空输入框**并弹出「正在尝试连接」提示；连接成功或重试全部失败后均弹出对应结果提示；
+      - **状态机与回退规则**：
+        1. **当前正在执行自动探测序列时**：立即中断当前探测进度，转而尝试连接该临时端口（受有限重试次数阈值控制）。若该临时端口**立刻连接失败且重试超过阈值**，丢弃该临时端口并提示失败，**从刚才被中断的位置继续**尝试原探测序列剩余端口；若**连接成功，但运行一段时间后断连且重试超过阈值**，丢弃该临时端口并提示失败，**从头重新执行**原探测序列；
+        2. **当前已处于正常连接态时**：先用临时端口执行 SCWC 指纹探测验证，若验证失败则直接丢弃并提示失败、**保持原活动连接不断开**；验证通过后再切换至该临时端口；
+        3. **当前处于探测已全部耗尽的空闲失败态时**：临时端口连接失败并超阈值后丢弃并提示失败，保持未连接空闲态（等待用户重新指定或点击重试），不触发无休止循环探测。
+  - **常规自动探测顺序**：连接失败或初始化探测时，油猴按以下顺序自动探测：
+    1. 尝试 `portHistory[0]`（最近一次成功连接的实际端口）；
+    2. 尝试本地记录的权威配置端口 `configuredPort`；
+    3. 尝试 `portHistory` 中的其余历史成功端口（按成功日期倒序）；
+    4. 以 `configuredPort`（缺省 `3200`）为基准，按与桌面核心端口被占用时**完全一致的有界端口自增重试规则**（依次递增，最多尝试 +20，上限 65535）逐个探测，直到命中返回合法 SCWC 指纹的端口；命中后将实际端口更新至 `portHistory` 队首，并按核心返回的 `server.port` 刷新本地 `configuredPort`。
+  - 若有界探测全部耗尽仍未发现端口，向用户提示「桌面应用可能未启动监听端口，请手动启动或检查端口」。**桌面应用端提供「重试监听」与修改权威 `server.port`（热重绑）功能；油猴脚本端提供「重试连接」与上述「临时手动指定端口」功能**。
 - **立即响应（`202 Accepted`）与同步查询区分**：
   - **写／执行类异步业务任务**（网页采集、插件事件触发、树移动等）：服务端先校验参数与权限并**立即返回 `202 Accepted`**（附带 `requestId`／任务标识），随后交由各匹配插件的独立进程异步执行；不再同步阻塞连接或长期占住通信槽位；
   - **只读查询、配置读取、轮询任务结果、拉取通知游标与取消任务**：采用**同步返回 `200 OK`**，避免结果查询再次进入异步队列；
@@ -154,6 +168,9 @@
 ### 声明式 JSON 解析与执行引擎统一改造需求
 
 - 为支撑异步任务状态表现并消除多端维护分裂，需将**桌面工作台侧边栏／底栏的声明式 JSON 配置解析与执行实现**，与**油猴脚本／浏览器扩展的 JSON 配置解析与执行实现**统一为一致的核心解析、校验与异步状态表达契约，同时**保留各宿主合理的能力子集差异**（例如桌面工作台支持绑定来源插件页的前端 `ui:` 控制器，脚本／扩展端无前端控制器通道）。
+- **需补充的统一控件与界面能力**：
+  1. **单设置行多控件联动与显式提交**：支持在同一设置行（如 `setting` 内嵌横向 `stack` 组合 `input` 与右侧 `button`，或等价联动结构）中实现“输入不触发 `change`/`blur`，点击按钮通过 `for` 读取并显式校验提交”；补充**提交后清空/重置指定输入框**的内置前端动作，以及**组级未提交非空输入检查与提示**机制（用于支撑油猴临时手动指定端口等场景）；
+  2. **客户端内置配置与核心下发配置同页合并**：油猴客户端离线可用的内置设置 JSON（如临时手动指定端口、重试连接）与连上核心后下发的配置 JSON，统一经同一客户端声明式 JSON 引擎解析，并**在同一个设置标签页中合并展示**，不拆分成彼此割裂的标签页。
 - **兼容原则**：改造设计**尽量保持当前 JSON 配置使用方式与版本号不变**；仅当维持现有用法导致实现复杂度显著过高时，才调整使用方式并递增 JSON 版本号。具体实现细节在实施阶段另行设计。
 
 ### 无令牌改造、后端单真源配置与迁移边界
@@ -162,25 +179,32 @@
   - 桌面版下油猴脚本与浏览器扩展的运行均强依赖于本地桌面应用，**不再在浏览器端持久化业务站点配置或跨端全局设置**，避免离线多端冲突与合并复杂度。
   - 浏览器扩展与油猴脚本在打开弹窗／页面或切换站点时直接向桌面核心请求配置，修改后直接提交核心写入 `<dataDir>/global/config-website.sqlite`，并由核心向其他已连接客户端同步推送变更；桌面应用未启动时仅提示应用未运行，不提供离线编辑保存。
   - **`config-website.sqlite` 双表结构**（原 `userscript-config.sqlite` 改名并升级结构）：
-    1. **`global_config(key TEXT PRIMARY KEY, updated_at TEXT NOT NULL, value_json TEXT NOT NULL)`**：统一存储跨站点共享的浏览器端配置，包括 **`notify.placement`**（通知位置，配合当前聚焦页通知展示）与 **`theme`**（外观主题）；油猴记录的 **`port`** 与核心有效端口同步，而**历史端口缓存仅存油猴本地、不同步**。按 `key` 分行并各自维护 `updated_at`，方便后续扩展且避免无关项互覆；
+    1. **`global_config(key TEXT PRIMARY KEY, updated_at TEXT NOT NULL, value_json TEXT NOT NULL)`**：统一存储跨站点共享的浏览器端业务偏好，包括 **`notify.placement`**（通知位置，配合当前聚焦页通知展示）与 **`theme`**（外观主题）；按 `key` 分行并各自维护 `updated_at`，方便后续扩展且避免无关项互覆。**端口不存入本表**——权威监听端口唯一归属 `<configDir>/settings.json5` 的 `server.port`，核心在连接发现/配置响应中单向下发；
     2. **`website_configs(website TEXT PRIMARY KEY, updated_at TEXT NOT NULL, value_json TEXT NOT NULL)`**：按规范 HTTP(S) `origin` 存储每站配置（`version: 2`），**彻底移除内嵌 `data.config`**，保留 **`items`**、**`window`**（`pos`、`minimized`、`selectionExpanded`，浮窗坐标按站点保存）、**`plugin`**（`expanded`、`activeTab`）与 **`controls`**（含 `v2:config:` 站点配置绑定，服务端普通写入继续事务保护已确认的绑定项）。
 - **彻底移除连接令牌（Token）及废弃字段**：
   - 全面删除 `api.token`、Bearer 鉴权头、令牌输入框、令牌变更事件、`api.host`（油猴固定访问本机回环 HTTP）、已废弃的 `plugin.refreshRule` 与扩展旧 MV3 WebSocket 监听键（`scwc.extension.notification-watches.v1`）；扩展改走 Native Messaging 后无需任何地址、端口或令牌配置。清理日志绝不输出被删除的旧敏感值。
 - **浏览器端极简本地存储与旧数据清理**：
-  - **油猴脚本（`GM_setValue`）**：脱离网页可见的 `localStorage`，仅在 `GM_setValue` 中保存**上次连接时设置的／成功连接的 `port`**（与核心同步）、**历史成功端口缓存**（最多 10 个，按日期倒序，不同步），以及运行期聚焦页通知投递队列与极少量本端抑制标记；访问网页时按站点惰性删除残留的旧 `localStorage` 键及历史备份（包括 `__selective_crawl_config__`、`__scwc_website_config__`、旧路径副本、含旧 Token 的 `.before-2026-10-30` 及 `scwc.userscript.frame-settings.v1:*` 等）。
-  - **浏览器扩展（`browser.storage.local`）**：升级时直接删除旧站点配置（`scwc.extension.site.v1:*`）、旧全局设置（`scwc.extension.settings.v1`）与旧 WebSocket 监听键，不再在扩展侧持久化站点业务配置；仅保留扩展纯本地运行态与隐私项（本地通知历史 `scwc.extension.notifications.v1`、跨弹窗元素拾取临时草稿 `scwc.extension.selection.v1:<tabId>`、共存不再提示 `scwc.extension.coexistence.dismissed.v1`、弹窗临时导航及版本提示抑制）。未连上核心时的弹窗外观使用默认深色或系统主题兜底，连上核心后按 `global_config.theme` 生效。
-- **旧库迁移边界（独立迁移脚本，不并入桌面应用）**：
-  - 除历史站点配置外，旧版其他核心数据库中均无关键数据，桌面应用内**不做旧数据库自动迁移**（旧 `plugin-config.sqlite` 直接删旧重建为各插件 `config-plugins.sqlite`）。
-  - 旧版 `userscript-config.sqlite` 向新版 `config-website.sqlite` 的数据迁移由**仓库内的独立一次性命令行迁移脚本**完成（**不打包进桌面应用，不在应用启动时自动运行**）：只读打开旧库，从旧站点记录中提取最新（优先非默认）的 `notify.placement` 写入 `global_config`、`theme` 置默认值，逐站将 `website_configs` 升级为 `version: 2`（彻底剥离 `data.config` 及旧 Token / `refreshRule`，完整保留 `items`、`window.{ pos, minimized, selectionExpanded }`、`plugin`、`controls` 与原 `updated_at`），校验目标路径不存在后原子生成新版 `config-website.sqlite`。 [油猴启动](../../../projects/user-script/src/migrate.ts) · [历史迁移链](../../../projects/shared/utils/updateLocalStorage.ts) · [扩展存储](../../../projects/browser-extension/src/storage.ts) · [扩展持久键](../../../projects/browser-extension/src/model.ts) · [站点同步契约](../../../projects/shared/userscript-config-schema.ts) · [原站点配置库](../../../projects/server/user-script/config.ts)
+  - **油猴脚本（`GM_setValue`）**：脱离网页可见的 `localStorage`，仅在 `GM_setValue` 中保存核心单向下发的 **`configuredPort`**、**历史成功端口缓存 `portHistory`**（最多 10 个，按日期倒序，不同步），以及运行期聚焦页通知投递队列与极少量本端抑制标记（临时手动指定端口仅存内存、不写 `GM_setValue`）；访问网页时按站点惰性删除残留的旧 `localStorage` 键及历史备份（包括 `__selective_crawl_config__`、`__scwc_website_config__`、旧路径副本、含旧 Token 的 `.before-2026-10-30` 及 `scwc.userscript.frame-settings.v1:*` 等）。
+  - **浏览器扩展（`browser.storage.local`）**：升级后首次后台初始化时直接删除旧站点配置（`scwc.extension.site.v1:*`）、旧全局设置（`scwc.extension.settings.v1`）与旧 WebSocket 监听键，不再在扩展侧持久化站点业务配置；仅保留扩展纯本地运行态与隐私项（本地通知历史 `scwc.extension.notifications.v1`、跨弹窗元素拾取临时草稿 `scwc.extension.selection.v1:<tabId>`、共存不再提示 `scwc.extension.coexistence.dismissed.v1`、弹窗临时导航及版本提示抑制）。未连上核心时的弹窗外观使用默认深色或系统主题兜底，连上核心后按 `global_config.theme` 生效。
+- **旧数据迁移与清理边界清单（独立脚本，不并入桌面应用）**：
+
+| 数据类别 | 覆盖对象 | 桌面迁移与清理策略 | 触发时机与前置要求 |
+| --- | --- | --- | --- |
+| 旧站点配置库（**离线迁移**） | `data/scwc/userscript-config.sqlite` | 由**仓库内独立一次性命令行脚本**只读打开旧库，提取最新（优先非默认）`notify.placement` 写入 `global_config`、`theme` 置默认值，逐站将 `website_configs` 升级为 `version: 2`（彻底剥离 `data.config`、旧 Token 与 `refreshRule`，完整保留 `items`、`window.{ pos, minimized, selectionExpanded }`、`plugin`、`controls` 与原 `updated_at`），校验目标不存在后原子生成 `<dataDir>/global/config-website.sqlite` | 人工离线执行，**不打包进桌面应用、不在启动时自动运行** |
+| 无生产数据的旧核心库（**允许清理/重建**） | `data/scwc/plugin-config.sqlite`、`data/web/workbench.sqlite`、`data/terminal/state.json` 及旧 `writeData.ts` 产物 | 桌面版不做迁移；旧 `plugin-config.sqlite` 仅单插件实验过，直接删旧并按新表结构重建为各插件 `<dataDir>/plugin-data/<pluginDataId>/config-plugins.sqlite`；其余旧核心运行库与已废弃的 `writeData.ts`（`data.json` / `images/`）直接退役清理 | 切换桌面版时直接按新目录结构初始化 |
+| 浏览器本地旧配置副本（**升级清理**） | 扩展 `browser.storage.local` 旧键（`scwc.extension.site.v1:*`、`settings.v1`、WS 监听键）；油猴网页 `localStorage` 旧键及历史备份 | 升级后不再作为业务配置真源，直接清理旧键，仅保留客户端极简本地运行态 | **人工前置步骤**：在运行离线迁移脚本及升级新版扩展/油猴**之前**，先在旧版核心运行状态下访问需保留配置的站点完成最后一次同步（未同步的离线本地改动在升级清理时丢弃，不做复杂跨端核对程序）；清理分别在扩展升级后首次后台启动、油猴访问对应站点时执行 |
+| 插件业务数据与外部路径（**原样保留**） | 插件私有业务文件、用户明确指定的外部保存路径 | 不参与桌面自动清理或强制迁移，由对应插件与用户自行维护 | 始终保留 |
+
+[油猴启动](../../../projects/user-script/src/migrate.ts) · [历史迁移链](../../../projects/shared/utils/updateLocalStorage.ts) · [扩展存储](../../../projects/browser-extension/src/storage.ts) · [扩展持久键](../../../projects/browser-extension/src/model.ts) · [站点同步契约](../../../projects/shared/userscript-config-schema.ts) · [原站点配置库](../../../projects/server/user-script/config.ts)
 
 ## 5. 首版验收
 
 - 两个长期工作区和两个临时窗口同开，验证共享插件只启动一次。覆盖新插件默认关闭、全局启用影响新建和继承工作区、长期与临时工作区显式覆盖优先（含允许覆盖全局禁用）、清除覆盖、逐插件 `stopBackendWhenIdle: true` 默认停止及短宽限期、逐插件 `allowBrowserWakeBackend` 默认关闭且仅由匹配 `link-with` 的抓取请求唤醒、核心异步请求与插件长任务句柄联合忙碌判定，以及浏览器使用过期插件配置。
 - 多窗并发执行、创建终端、取消、应用重开与导出时，核对全局顺序、工作区历史隔离（按 `workspaceId` 关联）和种子拷贝语义；确认 `plugin enable/disable`、`exit`、`restart` 已禁用且不显示，`server info` 输出扩展应用信息。
 - 验证核心全局通知、插件全局通知以及插件停用后的工作区历史。覆盖主子窗共享、关闭后页面调用失效、后台通知静默保存和重开只读历史、全局读状态同步、清除已读及绑定日志归属。从 A 发起一次构建和一次本区业务操作，核对两者的存储、B 的可见性和退出确认中的发起区。获准独立执行的任务关窗后沿用原作用域，真正卸载时核对完成、取消或中断记录。
-- 覆盖临时区关闭（含弹窗询问保存）、后台任务延迟清理和异常退出后启动补清（跳过更新重启待恢复临时区），核对源自临时区的全局记录仍可读取。核对逐插件空闲配置的缺省与联动锁定、等待输入仍在运行、待答结束后宽限卸载以及新窗口与卸载竞态。
-- 在真实浏览器环境验证：Chromium 系与 Firefox 扩展通过 Native Messaging 无端口通信与异步结果推送（桌面未启动时仅返回错误通知不拉起应用）；油猴仅在顶层窗口运行（不再于 `iframe` 中挂载），通过 `GM_xmlhttpRequest`（`POST + application/json + 必填 X-SCWC-Protocol`、来源改走自定义头/请求体、旧 `X-SCWC-Version` 返回 `426`）通信与普通网页 `OPTIONS` 预检隔离；油猴专用指纹发现接口、`GM_setValue` 仅保存上次连接 `port`（同步）与历史端口缓存（最多 10 个，不同步）、核心同款有界自增探测与两端手动重试／指定端口；写/执行类 `202 Accepted` 与查询/轮询/取消同步 `200 OK`；页面控件状态归原页、通知在当前聚焦页展示插件/站点来源并支持点击跳转；`config-website.sqlite`（`global_config` + `website_configs` 双表，含浮窗每站坐标）作为唯一配置真源由后端直接读写、扩展删除旧本地站点与设置存储、油猴惰性清理旧 `localStorage`（含 Token 与 `frame-settings` 残留），以及独立一次性迁移脚本完成 `userscript-config.sqlite` → `config-website.sqlite` 转换。记录浏览器、管理器版本和实际结果。
-- 验证侧边栏／底栏与脚本／扩展声明式 JSON 核心解析、校验与异步状态契约一致性（保留各宿主能力子集差异），以及桌面发行包与开发启动命令仅提供应用内终端。应用管理范围以外的插件业务路径按各插件的存储契约决定。
+- 覆盖手动关闭临时区主窗口（含弹窗询问导出或放弃）、应用级退出保留恢复标记、后台任务延迟清理和启动补清（跳过所有带有会话恢复标记的临时区），核对源自临时区的全局记录仍可读取。核对逐插件空闲配置的缺省与联动锁定、等待输入仍在运行、待答结束后宽限卸载以及新窗口与卸载竞态。
+- 在真实浏览器环境验证：Chromium 系扩展通过 Native Messaging（按 `allowed_origins` 来源隔离，未启动应用仅错提示不拉起应用；Firefox 正式支持与 Safari 均后置）实现无端口通信与异步结果推送；油猴仅在顶层窗口运行（不再于 `iframe` 中挂载），通过 `GM_xmlhttpRequest`（`POST + application/json + 必填 X-SCWC-Protocol`、来源改走自定义头/请求体、旧 `X-SCWC-Version` 返回 `426`）通信与普通网页 `OPTIONS` 预检隔离；验证端口权威真源唯一在 `settings.json5` 的 `server.port`（核心自增退避端口绝不回写）、油猴 `GM_setValue` 仅存 `configuredPort` 与 `portHistory`（最多 10 个，不同步）、以及纯内存临时手动指定端口全套交互（按钮显式提交、组级未提交检查、提交后清空与提示、探测中失败从中断处续探、连上后断连从头重探、已连接态探测失败不中断原连接、空闲失败态不死循环）；验证写/执行类 `202 Accepted` 与查询/轮询/取消同步 `200 OK`；页面控件状态归原页、通知在当前聚焦页展示插件/站点来源并支持点击跳转；`config-website.sqlite`（`global_config` + `website_configs` 双表，不含 `port`，含浮窗每站坐标）作为唯一业务站点配置真源由后端直接读写、扩展首次后台启动清理旧键、油猴惰性清理旧 `localStorage`，以及独立一次性迁移脚本完成 `userscript-config.sqlite` → `config-website.sqlite` 转换。记录浏览器、管理器版本和实际结果。
+- 验证侧边栏／底栏与脚本／扩展声明式 JSON 核心解析、校验、异步状态、单设置行多控件联动（`input` + 提交清空 `button` 与组级未提交检查）以及油猴内置设置与核心下发配置同标签页合并展示契约一致性（保留各宿主能力子集差异），以及桌面发行包与开发启动命令仅提供应用内终端。应用管理范围以外的插件业务路径按各插件的存储契约决定。
 
 ## 6. 插件工作区上下文
 
@@ -210,7 +234,7 @@
 | `ui.api` 数组或 `{ add }` 工厂 | `api.register(method, path, handler)`，常规路由共用一个处理器 | 同签名。仅需要不同实现的路由注册本区覆盖，按 `method + path` 选择。本区与全局处理器均接收宿主注入的 `handler(data, context)`，桌面 `context.workspace` 可信 |
 | `ui.websocket` 数组或 `{ add }` 工厂 | `channels.register(path, definition)`；连接与回调接收绑定的 `workspace` | 共享通道即可同区投递。连接的 `send(data)` 发给自身，`broadcast(data, excludeSelf?, options?)` 默认发给同区、同插件、同通道的已授权连接。`options.scope: 'global'` 可显式投递给同插件同通道的已授权连接，接收区须启用插件 |
 | `pluginConfig.command` 的执行、子命令和补全 | `commands.register(definition)`，集中登记命令入口 | 同一份定义在发现、补全和执行前均用本区启用状态过滤；补全和执行回调获得可信工作区 |
-| 导出的 `configuration` 与 `context.config` | `config.register(definition)` 登记定义、规范化、校验和变更回调；配置读写及监听由 `config` 提供，沿用全局插件配置库 | 工作区界面读取同一份插件配置，桌面宿主偏好另外按工作区生效。工作区的声明式控制器可验证自己的 UI 输入 |
+| 导出的 `configuration` 与 `context.config` | `config.register(definition)` 登记定义（支持可选 `sensitive?: boolean`，未标记默认视为敏感；支持配置项之间的声明式条件联动锁定）、规范化、校验和变更回调；配置读写（含实际生效值计算）及监听由 `config` 提供，沿用全局插件配置库 | 工作区界面读取同一份插件配置，桌面宿主偏好另外按工作区生效。工作区的声明式控制器可验证自己的 UI 输入 |
 | `ui.entry/html/resources` 与 `workbench.ui.apis.mountStatic` | 页面入口和构建由插件安装服务管理，后端资源通过 `resources.register(definition)` 注册、静态内容通过 `ui.apis.mountStatic(path, source)` 挂载 | 桌面交付时按真实来源会话、工作区和插件授权；安装、构建、重载以应用为单位 |
 | `pluginConfig.scripts`、采集 `onRequest` 和站点反馈 `context.notifications` | `site.register(definition)` 集中登记脚本／扩展 UI、站点事件和采集入口，`site.notifications` 保留站点投递 | 油猴和扩展继续按站点及浏览器插件生效条件分派 |
 
@@ -279,13 +303,14 @@ await globalContext.ui.publish('queue', [], 'G3')
 
 ## 7. 桌面快捷键修改
 
-`Mod` 在 macOS 表示 `Cmd`，在 Windows 和 Linux 表示 `Ctrl`。桌面宿主根据实际聚焦的窗口、中心分组及来源文档分派一次，主子窗使用本区有效快捷键。窗口系统、渲染器和插件页面共用命令表及上下文规则，保留用户显式覆盖及 `keys: null`。升级只替换默认绑定。显式绑定和新增默认值冲突时按设置页的冲突处理保留用户选择。输入法组合、文本编辑和终端按各自上下文处理。快速访问输入框需要接收快速访问的模式切换命令，现有的输入焦点和面板打开拦截对这些命令单独处理。 [现有命令与匹配](../../../projects/web/src/workbench/commands.ts) · [现有页面按键代理](../../../projects/webutils/lib/workbench.ts)
+`Mod` 在 macOS 表示 `Cmd`，在 Windows 和 Linux 表示 `Ctrl`。桌面宿主根据实际聚焦的窗口、中心分组及来源文档分派一次，主子窗使用本区有效快捷键。窗口系统、渲染器和插件页面共用命令表及上下文规则，保留用户显式覆盖及 `keys: null`。**所有顶栏菜单中的动作选项均注册为工作台命令，支持在快捷键设置中绑定自定义快捷键**（绝大多数默认不绑定）。升级只替换默认绑定。显式绑定和新增默认值冲突时按设置页的冲突处理保留用户选择。输入法组合、文本编辑和终端按各自上下文处理。快速访问输入框需要接收快速访问的模式切换命令，现有的输入焦点和面板打开拦截对这些命令单独处理。 [现有命令与匹配](../../../projects/web/src/workbench/commands.ts) · [现有页面按键代理](../../../projects/webutils/lib/workbench.ts)
 
 | 功能 | 仓库现状 | 桌面设计 |
 | --- | --- | --- |
 | 退出应用 | 工作台命令表无此绑定。macOS `Cmd+Q` 是应用退出快捷键 | 由主进程接管（包括所有窗口关闭后仍聚焦本应用的零窗口驻留态）。默认开启**连续触发两次 `Cmd+Q` 退出**：在全局设置可配的最大间隔（`100ms` / `300ms` / `500ms` / `1000ms`）内再次触发进入退出流程；首次触发后通过**独立无边框 HUD 窗口**（无标题栏、无任务栏/Dock/菜单栏图标）显示退出提示，不再依赖当前聚焦窗口。设置中可禁用退出拦截以恢复原生 `Cmd+Q` 行为。有待答或在途任务时按退出规则确认 |
+| 打开工作区 | 工作台命令表无此绑定 | `Mod+N` 先弹出系统文件选择器，选定 `.scwc` 且未在别窗打开后在**新窗口**打开（已打开则聚焦主窗）；`Mod+Shift+N` 选定 `.scwc` 后直接在**当前窗口**打开 |
 | 关闭中心区当前标签 `closeTab` | `Alt+W` | `Mod+W` 关闭实际聚焦中心分组的活动标签，经过未保存内容及页面权限检查。没有活动标签时结束本次操作，避免默认窗口关闭行为 |
-| 恢复最近关闭的标签 `restoreClosed` | `Alt+Shift+T`，快捷键目前恢复最近关闭的一整个批次 | `Mod+Shift+T` 每次恢复一个最近关闭且尚未恢复的标签。定位与会话边界见下文 |
+| 恢复最近关闭的标签 `restoreClosed` | `Alt+Shift+T`，快捷键目前恢复最近关闭的一整个批次 | `Mod+Shift+T` 每次恢复一个最近关闭且尚未恢复的标签（**保留此快捷键，不与「重新打开已关闭的工作区」冲突**；后者默认不绑定快捷键）。定位与会话边界见下文 |
 | 快速访问 `quickOpen` | `Mod+Shift+P` 和 `F1` 唤起空查询 | `Mod+P` 打开空查询，搜索页面、收藏和历史等内容。工具栏入口同样以空查询打开 |
 | 快速访问的命令模式 | 输入 `>` 后才过滤命令 | 独立命令默认使用 `Mod+Shift+P` 和 `F1`，打开时预填一个 `>`。已开快速访问时切换查询模式，焦点留在查询框 |
 | 设置 `settings` | 已绑定 `Mod+,` | 保留该默认绑定，打开或聚焦现有设置页 |
@@ -297,11 +322,12 @@ await globalContext.ui.publish('queue', [], 'G3')
 
 ### 默认未绑定的桌面命令
 
-以下四个命令均可在快速访问的命令模式中搜索，并在快捷键设置中分别绑定。各平台默认均未绑定。快捷键沿用全局设置和长期工作区覆盖规则。长期工作区恢复跟随全局时读取全局绑定。全局恢复默认后，该层的绑定为空。`keys: null` 仍表示显式禁用快捷键，命令仍可从命令模式执行。 [现有工作台命令](../../../projects/web/src/workbench/commands.ts) · [设置继承](desktop-design.md#4-设置清单与继承)
+所有顶栏菜单动作及以下桌面命令均可在快速访问的命令模式中搜索，并在快捷键设置中分别绑定。各平台默认均未绑定。快捷键沿用全局设置和长期工作区覆盖规则。长期工作区恢复跟随全局时读取全局绑定。全局恢复默认后，该层的绑定为空。`keys: null` 仍表示显式禁用快捷键，命令仍可从命令模式执行。 [现有工作台命令](../../../projects/web/src/workbench/commands.ts) · [设置继承](desktop-design.md#4-设置清单与继承)
 
 | 命令 | 执行行为 |
 | --- | --- |
 | 查看任务进度 | 沿用 `jobs` 入口，打开或聚焦宿主的任务进度窗口。 [关窗后台运行与退出](desktop-design.md#关窗后台运行与退出) |
 | 打开数据管理 | 打开或聚焦设置中的「数据管理」页面，从子窗执行时定位到同工作区主窗。 [数据管理](desktop-design.md#数据管理) |
-| 打开或切换工作区 | 打开工作区选择列表，可搜索当前打开的工作区和最近记录，也可通过文件选择器打开 `.scwc`。选中已打开的工作区时走现有聚焦规则，选中尚未打开的归档时走手动打开流程。 [文件菜单](desktop-design.md#文件菜单) |
+| 打开或切换工作区 | 在快速访问中按历史倒序展示全部工作区打开历史（含带恢复标记的临时工作区）并支持输入过滤；`Enter` 在新窗口打开、`Mod/Shift+Enter` 在当前窗口打开（已打开则聚焦主窗）；点击时动态检查可用性，不可打开时置灰不可选；悬停某项时右侧显示「清理」按钮单条移除打开历史。 [文件菜单](desktop-design.md#文件菜单) |
+| 重新打开已关闭的工作区 | 一键打开所有**当前未打开且带有会话恢复标记**的工作区；不存在符合条件的工作区时灰显不可用。默认不绑定快捷键。 [文件菜单](desktop-design.md#文件菜单) |
 | 聚焦相邻分栏 | 以命令发起时的窗口和中心分组为准。只有一个可见相邻分栏时直接聚焦。有多个时列出目标供选择。没有目标时焦点留在原分组。 |
