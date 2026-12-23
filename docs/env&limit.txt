@@ -23,3 +23,4 @@ Safari扩展转换与签名|Xcode容器应用转换、签名和Safari真机验�
 浏览器管理页跳转|WebExtensions没有统一的内部扩展管理页地址接口；Firefox拒绝tabs.create打开about:addons和about:debugging，Safari扩展设置需原生宿主打开。
 Windows默认浏览器检测沙箱|沙箱用户没有桌面用户的HTTP默认浏览器关联，需在桌面用户上下文读取。
 工作台HTTP/IPC集成测试沙箱|真实插件子进程退出清理可能超时，需在桌面用户上下文验证。
+桌面迁移跨平台验证|所有需验证项须进行Windows与macOS跨平台实验验证；Linux不进行实验，仅预留接口与注释暂不实现。

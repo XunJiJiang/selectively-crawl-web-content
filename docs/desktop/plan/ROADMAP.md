@@ -1,0 +1,243 @@
+# SCWC Electron 桌面应用迁移路线图（AI 辅助分阶段执行总控）
+
+本路线图基于以下三份迁移设计文档及仓库现状编制，作为全周期的单一进度真源与任务分配基准：
+
+- 桌面应用总体设计：[desktop-design.md](../迁移设计/desktop-design.md)
+- 核心与客户端改造设计：[core-changes.md](../迁移设计/core-changes.md)
+- `.scwc` 工作区文件格式：[scwc-format.md](../迁移设计/scwc-format.md)
+- 桌面架构边界与工程约定：[ARCHITECTURE.md](./ARCHITECTURE.md)
+- 环境与长期约束：[env&limit.txt](../../env&limit.txt) · [AGENTS.md](../../../AGENTS.md)
+
+---
+
+## 1. 全局工程约束与跨平台策略
+
+### 1.1 跨平台实验验证策略（强制）
+
+- **Windows + macOS 双平台实验验证**：所有涉及运行时、原生模块、文件系统、进程与子进程树、自定义协议与安全护栏、窗口/托盘/菜单/快捷键、Native Messaging、浏览器扩展与油猴脚本、虚拟桌面、日志诊断、自动更新及打包的验证项，**必须同时规划并执行 Windows 与 macOS 跨平台实机实验验证**。每个需验证的任务卡必须在进度台账中分别记录 Windows 与 macOS 实测结果，双平台均通过后方可标记完成。
+- **Linux 预留边界（暂不实现、不做实验）**：首版不对 Linux 进行实机实验验证，也不编写 Linux 平台具体实现代码；但在所有跨平台抽象层（路径定位、进程树终止、Native Messaging 清单路径、`.scwc` 文件关联与 `scwc://` 深链、托盘/状态区、虚拟桌面、更新器及 CI 打包流水线等）中，**统一预留 `linux` 类型分支、接口签名与清晰的 `TODO(linux)` 实现说明注释**，运行期触发未实现分支时按安全降级或显式未实现处理，便于后续无缝补齐。
+
+### 1.2 外部依赖使用红线（已在 `AGENTS.md` 固化）
+
+- **禁止直接读取 `node_modules` 下的依赖源码**。
+- 必须严格按照依赖在 GitHub 仓库或官方文档中提供的公开接口使用，**禁止调用或依赖文档未提及的导出与内部实现**（包括 Electron、better-sqlite3、Vite、Lit、Zod、JSON5 解析库等所有第三方依赖）。
+
+### 1.3 AI 辅助开发与防上下文混乱工作流
+
+1. **契约先行 + 拓扑波次 + 热点文件所有权隔离（防跨文档依赖冲突）**：
+   - 仅靠“原子化任务分工”无法消除跨文档语义漂移（如 `T1.2` JSON5 逻辑值规范化与 `T1.3` `trustDigest`、`T1.2` 联动引擎与插件配置/诊断导出）、共享运行时状态机/OS 句柄竞争（如 `T3.1`–`T3.4`、`T6.1`–`T6.5`）及热点骨架文件冲突（如 `projects/web/src/layouts/root.ts`、`workbench/store.ts`）。
+   - 凡涉及多文档联动的阶段，严格按 **「契约冻结（Wave x.0 / 主干接口）→ 依赖拓扑分波次（Wave）→ 同波次热点文件唯一所有权」** 推进：先将 TypeScript 类型、Zod Schema、协议枚举、纯函数与主进程协调器接口落盘到 `projects/shared/` 或对应接口文件并通过 `tsc -b`，再让**同一波次内文件写边界互不重叠**的任务并行；禁止同波次内两张并行卡同时改写同一聚合骨架文件（由前置主干卡暴露插槽/钩子，后续并行卡新增独立模块接入）。
+2. **一卡一会话（Fresh Context per Task）**：
+   - 每个原子任务卡控制在 **3~8 个核心文件**（单次上下文尽量不超过窗口上限 50%），完成后即关闭会话并更新本文进度台账，**不在同一长会话内连续堆叠多个无关任务**。
+   - 每次新会话采用“三明治上下文”：顶层（`AGENTS.md` + `docs/env&limit.txt` + `docs/desktop/plan/ARCHITECTURE.md` + 本路线图当前阶段状态）+ 中层（当前任务卡 + 仅引用 3 份设计文档中对应的 1~2 个小节，绝不整篇灌入）+ 底层（仅读取本任务直接相关的契约与源码）。
+3. **写-审分离（Author ≠ Reviewer）**：对高熵高危任务（`.scwc` 冲突恢复、`trustDigest` 升级门禁、CSP 与跨帧导航拦截、Native Messaging 1 MiB 透明分片、`watchGlobal` 版本水位快照、受限提权写助手），实现完成后另开全新会话，仅输入 `git diff` + 对应设计文档验收条款 + `docs/env&limit.txt` 做对抗式核查。
+4. **黄金垂直探针**：在 Phase 2 率先将 `projects/server/plugins/template`（由仓库根 AOCI 管理）迁至 `pluginApiVersion: 3`，后续所有阶段均以 `template` 作为端到端回归基线。
+5. **自动化门禁与 AOCI 节奏**：
+   - 每个任务卡完成前必须通过：`sync-versions` 核验（涉及包版本时）→ `tsc -b` → 受影响包 `vitest` → `oxlint` / `oxfmt` → 对应平台实测（涉及跨平台实验项时）。
+   - **不在每个小任务中途反复维护 AOCI**；仅在每个大 Phase 达到稳定里程碑后统一执行一次根目录 `aoci_maintain`，并同步按 [ARCHITECTURE.md §1](./ARCHITECTURE.md#1-架构设计节奏1-次定锚--5-次局部冻结--阶段复盘) 做一次轻量架构防腐复盘。
+   - 新实证出的环境或平台限制立即回写 `docs/env&limit.txt`。
+
+---
+
+## 2. 分阶段迁移总览
+
+> **说明**：Phase 0 已细化为 `T0.1`–`T0.5` 五张可执行单会话任务卡（见 `docs/desktop/plan/tasks/T0.1.md`–`T0.5.md`），作为进入 Phase 1/2 业务开发前的硬风险准入门禁。
+
+| 阶段 | 名称 | 核心目标 | 跨平台实验要求 | 状态 |
+| --- | --- | --- | --- | --- |
+| **Phase 0** | 脚手架与硬风险探针 | 建立 `projects/electron/` 工作区、落地静态架构护栏，并实证 Electron/ABI/`utilityProcess`/协议/Native Messaging 核心运行时假设 | Win + macOS 实机探针；Linux 仅预留接口 | `待开始` |
+| **Phase 1** | 纯数据契约、配置引擎与 `.scwc` 存储层 | 完成零 UI、100% 单元测试覆盖的路径、JSON5 联动、`.scwc` 归档与本机 SQLite 存储层 | Win + macOS 双平台单测与文件锁/监听实测；Linux 预留接口 | `待开始` |
+| **Phase 2** | 核心插件 v3 契约与工作区上下文 | 完成 `pluginApiVersion: 3`、`utilityProcess` 宿主、`GlobalContext`/`WorkspaceContext` 与 `template` v3 探针 | Win + macOS 双平台子进程/进程树/集成测试；Linux 预留接口 | `待开始` |
+| **Phase 3** | Electron 主进程壳层、协议护栏与窗口系统 | 打通工作区 `Session`、三自定义协议与 CSP 护栏、IPC 总线、主/子窗与插件/数据管理后台 | Win + macOS 实机验证协议、安全护栏、窗口与提权助手；Linux 预留接口 | `待开始` |
+| **Phase 4** | 工作台前端、`webutils` 与构建插件迁移 | 迁移 `projects/web`、`webutils`、`vite-plugin` 至桌面协议与 IPC，落地子窗、编辑器与新快捷键 | Win + macOS 实机验证渲染、标题栏融合、独立缩放与跨窗拖拽 | `待开始` |
+| **Phase 5** | 声明式 JSON 统一与外部浏览器双通道 | 统一声明式 JSON 引擎，落地 Chromium Native Messaging、油猴无令牌回环通信与安装向导 | Win + macOS 真实 Chromium + 油猴跨平台实测；Linux 预留清单接口 | `待开始` |
+| **Phase 6** | OS 原生体验、后台交互、日志诊断与更新 | 落地托盘/菜单栏/Dock、临时输入窗、虚拟桌面、原生通知、缓冲日志诊断导出与四档自动更新 | Win + macOS 全面实机实验验证；Linux 预留接口与注释 | `待开始` |
+| **Phase 7** | CI/CD 打包与全量实机验收 | 建立独立桌面构建与 GitHub Actions 流水线，完成 Win + macOS 终版验收与 AOCI 对齐 | Win (NSIS) + macOS (DMG/ZIP) 正式包实机验收；Linux Job 预留注释 | `待开始` |
+
+---
+
+## 3. 各阶段详细任务拆解（Phase 0 – Phase 7）
+
+> 符号说明：`[串行主干]` 表示强前置依赖或独占热点骨架/协调器契约；`[可并行]` 表示在对应 Wave 前置依赖就绪后文件边界独立，可拆给不同 AI 会话并行推进；`[受控并行]` 表示仅在前置主干冻结抽象接口后基于 Mock 并行实现核心逻辑，待主干落地后再做短接线联调；`[写-审分离]` 表示实现后必须单开独立 Review 会话核对红线。**跨波次严格串行，仅同波次内按依赖就绪情况并行。**
+
+### Phase 0：脚手架、静态护栏与硬风险探针（`projects/electron` 准入验证）
+
+> 单会话任务卡已细化至 [T0.1.md](./tasks/T0.1.md) · [T0.2.md](./tasks/T0.2.md) · [T0.3.md](./tasks/T0.3.md) · [T0.4.md](./tasks/T0.4.md) · [T0.5.md](./tasks/T0.5.md)。`Wave 0.2` 三张探针卡严格限定写入各自的 `projects/electron/probes/<topic>/` 目录（且禁止在 `probes/` 内放置 `package.json`），互不触碰主干配置与装配入口。**双平台执行节奏提示**：`T0.1` 在 Win + macOS 确认后，`Wave 0.2` 三张卡可在主力机集中完成实现与自测，再一次性切另一平台批量实测并回填台账，减少切机成本且不降低双平台准入门禁。
+
+| 编号 | 执行波次 / 前置依赖 | 任务包 | 并发/审查属性 | 精准设计引用 | 跨平台验证与 Linux 预留要求 | 完成门禁（Done） |
+| --- | --- | --- | --- | --- | --- | --- |
+| **T0.1** | `Wave 0.1` / `无` | **`projects/electron/` 工作区脚手架与静态架构护栏落地**（锁 Electron 稳定版并配置 Bun `trustedDependencies`、同步根版本 `package.json`、仅落盘在用最小入口 `bootstrap.ts` 反序 `dispose()` + `platform/index.ts` 且实证主进程 `.ts` 入口加载、接入根 `tsconfig.json` references 含 main/preload 分离与 `probes/` 边界约定、`oxlint.config.ts` 按环境拆分与可落地 `no-restricted-imports`、`vitest.config.ts` + `projects/electron/vitest.config.ts` 隔离 `probes/` 与首个纯单测） | `[串行主干]` | `desktop-design.md` §1 Electron 运行时基线与项目边界；`ARCHITECTURE.md` §2、§3、§4；`env&limit.txt` | **Win + macOS 双平台实测**：Electron 最小壳可启动与干净退出并记录实测版本，`sync:versions`、`tsc -b`、全量 `vitest` 无回归、`oxlint`、`oxfmt --check` 全绿；`platform/` 预留 Linux 类型与 `TODO(linux)` | 最小桌面工作区与静态架构护栏落地，`Wave 0.2` 探针边界约定就绪 |
+| **T0.2** | `Wave 0.2` / `T0.1` | **原生模块 ABI 共存与 `utilityProcess` 进程树探针**（临时目录/`nativeBinding` 隔离重编 `better-sqlite3` 在 Electron 主进程 WAL 读写且不踩坏宿主机系统 Node 的 `projects/server` Vitest；实证 `utilityProcess.fork` 加载原生可擦除 `.ts` + `node:module.registerHooks` 解析虚拟 SDK 与相对 `.ts` 模块 + 结构化克隆二进制传输；实证衍生孙进程回收并对比产出 Win `taskkill /T` vs Job Object 选型） | `[可并行]` | `desktop-design.md` §1 运行时基线与插件隔离进程；`core-changes.md` §1；`env&limit.txt` | **Win + macOS 双平台实机探针**：验证 Win 进程树终止边界选型与 macOS 进程组/子进程树回收零孤儿孙进程；Linux 进程树终止预留接口与 `TODO(linux)` | Electron + 宿主机系统 Node 双环境 `better-sqlite3` 共存实证通过，`utilityProcess` `.ts`/钩子/清理全绿 |
+| **T0.3** | `Wave 0.2` / `T0.1` | **工作区 `Session`、三自定义协议与插件 `iframe` 安全护栏探针**（实证 `protocol.registerSchemesAsPrivileged` + `session.fromPath` 逐工作区注册三协议含 `scwc-plugin://` `206 Range` 流式；`webSecurity: true` + `sandbox: true` 下主窗最小编译/纯 JS `preload` 对比 `iframe` 零 `preload`；`scwc-asset://` 精确 `Origin` 与带自定义头 `OPTIONS` 预检、ESM/字体/CSS/WASM/`blob:` Worker；跨源 `MessageChannel` 握手与 DOM 浮层 `z-index`；`will-frame-navigate`/`did-frame-navigate`/`will-redirect`/`render-frame-deleted` 拦截与授权撤销） | `[可并行]` `[写-审分离]` | `desktop-design.md` §2 协议、工作区 Session、方案 B、安全护栏与分层 CSP | **Win + macOS 双平台实机探针**：验证跨源 ESM/字体/WASM/`blob:` Worker 与 `206 Range`、浮层覆盖插件 `iframe`、跨源跳转拦截与帧换代旧端口立即失效 | 三协议与方案 B 安全护栏在 Win + macOS 实证无阻塞项，为 `T3.1`/`T4.1` 扫清底层假设风险 |
+| **T0.4** | `Wave 0.2` / `T0.1` | **本机 IPC 管道与 Chromium Native Messaging 最小通路探针**（实证本机端点安全边界：Win 对比纯 Node Named Pipe vs `%LOCALAPPDATA%` AF_UNIX 选型 / macOS `0600` UDS 含旧 socket 清理与 104 字节路径上限；4 字节长度帧 ↔ 主进程转发、生产期无系统 Node 桥接可执行形态定型、>1 MiB 如 768 KiB 透明分片重组、应用未启动仅返错不拉起；Win/macOS 真实 Chromium 半自动交互清单注册与清理实测） | `[可并行]` `[写-审分离]` | `desktop-design.md` §1 Native Messaging 宿主注册与本机 IPC；`core-changes.md` §4 通信通道 | **Win + macOS 真实 Chromium 实机探针**：验证 `HKCU` 注册表（Win）与 `~/Library/Application Support/...`（macOS）清单生效、>1 MiB 数据送达与清理干净；Linux UDS 与 `~/.config/...` 预留 `TODO(linux)` | Native Messaging 端到端双向通信、>1 MiB 透明分片与 Win IPC/桥接形态选型在 Win + macOS 实证通过 |
+| **T0.5** | `Wave 0.3` / `T0.2, T0.3, T0.4` | **Phase 0 双平台收口、限制回写与准入封板**（汇总 `T0.2`–`T0.4` Win + macOS 实测与选型结论；将确认的 ABI/重建脚本合入包配置；彻底删除 `probes/` 仅把精简可复用冒烟脚本移至 `projects/electron/build/smoke/` 并清理 `probes/` 临时工具链规则；新确认环境/平台限制回写 `docs/env&limit.txt`；全量门禁复检并执行 Phase 0 根目录 `aoci_maintain`） | `[串行主干]` | `ROADMAP.md` §1.3、§4；`ARCHITECTURE.md` §1、§5；`docs/env&limit.txt`；`AGENTS.md` | **Win + macOS 双平台复核**：`sync:versions`、`tsc -b`、全量 `vitest` 无回归、`oxlint`、`oxfmt --check` 与 `build/smoke/` 冒烟脚本全绿 | `ROADMAP.md` 台账回填完整、`env&limit.txt` 同步更新、`probes/` 清空且 AOCI 对齐，准许进入 Phase 1 |
+
+---
+
+### Phase 1：纯数据契约、配置引擎与 `.scwc` 存储层（零 UI，高覆盖单测，三文档首次交汇）
+
+| 编号 | 执行波次 / 前置依赖 | 任务包 | 并发/审查属性 | 精准设计引用 | 跨平台验证与 Linux 预留要求 | 完成门禁（Done） |
+| --- | --- | --- | --- | --- | --- | --- |
+| **T1.0** | `Wave 1.0` / `Phase 0` | **跨文档纯契约与纯函数冻结**（在 `projects/shared/` 落盘 `manifest.json`/`settings.json5`/`state.json` (`schemaVersion: 3`) Zod Schema、JSON5 点号/嵌套逻辑值归一化纯函数、`pluginHost` 规范生成纯函数及五类根目录键枚举） | `[串行主干]` | `scwc-format.md` §1–§3；`desktop-design.md` §3、§4；`core-changes.md` §1 | Win + macOS 双平台运行 `tsc -b` 与纯函数/Schema 单元测试 | 冻结契约零运行期 UI/IO 依赖，`T1.1`/`T1.2`/`T1.3`/`T1.4` 共用同一份归一化与类型真源 |
+| **T1.1** | `Wave 1.1` / `T1.0` | 根目录锚点 `paths.json` 与 `<configDir>` / `<dataDir>` / `<cacheDir>` / `<logsDir>` / `<browserExtensionDir>` 独立换址迁移服务 | `[可并行]` | `desktop-design.md` §3 文件位置与相对目录结构；`core-changes.md` §1 插件换址契约 | Win（`%APPDATA%`/`%LOCALAPPDATA%`）+ macOS（`~/Library/...`）双平台实测路径解析、受管子目录迁移、非受管文件保留与跨盘/离线降级；Linux XDG 路径预留接口与注释 | 换址原子更新 `paths.json`、失败回退、非受管文件零误删单测在 Win + macOS 全绿 |
+| **T1.2** | `Wave 1.1` / `T1.0` | JSON5 统一设置注册表与**通用配置条件联动锁定引擎**（复用 `T1.0` 逻辑值归一化、保注释 AST 修改、统一服务核心全局/工作区 + 逐插件 `config-plugins.json5` + 插件 `config-plugins.sqlite` 的静态/注册期无环校验、实际生效值计算与非法值待确认字段级修复） | `[可并行]` `[写-审分离]` | `scwc-format.md` §3；`desktop-design.md` §4 配置联动锁定机制、设置清单；`core-changes.md` §1、§6 | Win + macOS 双平台 Vitest 验证 LF/路径格式与配置联动 DAG 静态/注册期无环校验 | 覆盖点号嵌套冲突、无效项识别、锁定不改底层原始值、备份字段级修复、三层联动复用与无环校验 |
+| **T1.3** | `Wave 1.1` / `T1.0` | `.scwc` v1 ZIP `STORED` 容器读写器（16 MiB/单条目预算、拒 ZIP64、v1 仅 3 条目、v2+ 版本只读优先）+ 封闭 4 项敏感字段 `trustDigest` 规范化（直接复用 `T1.0` 逻辑值归一化）与 `trustSchemaVersion` 升级门禁 | `[可并行]` `[写-审分离]` | `scwc-format.md` §1、§2、§4；`desktop-design.md` §3 外来 `.scwc` 工作区信任机制 | Win + macOS 双平台单测验证路径规范化、大小写差异与字节级 CRC32/摘要一致性 | 覆盖 16 MiB/ZIP64/越界拒绝、版本只读优先于权限只读、排除插件 `location`、升级门禁静默/拦截边界、错误文案零“哈希”字样 |
+| **T1.4** | `Wave 1.2` / `T1.1, T1.3` | 新存储层实现（`installation.json` 含复用 `T1.0` 的 `pluginHost` 碰撞消歧、`workspaces.sqlite`、`global/feedback.sqlite`、`global/bookmarks.sqlite`、`config-website.sqlite` 双表）+ **离线一次性旧库迁移脚本**（`userscript-config.sqlite` → `config-website.sqlite`） | `[串行主干]` | `desktop-design.md` §3 本机归档登记与存储位置盘点；`scwc-format.md` §2；`core-changes.md` §1、§4 | Win + macOS 双平台验证 SQLite WAL/外键、健康备份与离线迁移脚本实跑 | 覆盖 `pluginHost` 长度/字符集/唯一消歧、会话恢复标记与 `WorkspaceContext.id` 持久化、离线迁移脚本剥离 `data.config`/Token 并保留 `v2:config:` |
+| **T1.5** | `Wave 1.3` / `T1.1, T1.2, T1.3, T1.4` | 协作路径锁、父目录 `fs.watch` 防抖监测、同目录临时文件 + `fsync` + 末刻复核原子写盘（最多一份健康备份）与外部占用/缺失/外部修改 `recovery/` 分流状态机 | `[串行主干]` `[写-审分离]` | `desktop-design.md` §3 归档锁、只读打开与保存路径；`scwc-format.md` §4 | **重点 Win + macOS 双平台实机实验**：验证 Windows 占用锁/rename 边界与 macOS inode 替换/FSEvents 监听差异；Linux 预留锁/监听平台适配注释 | 覆盖外部占用重试与另存、文件移动/删除重存、外部合法/非法修改持续暂存 `recovery/`、不丢失最新健康备份 |
+
+---
+
+### Phase 2：核心插件 v3 契约与工作区上下文改造（`projects/server` + `projects/shared`）
+
+| 编号 | 执行波次 / 前置依赖 | 任务包 | 并发/审查属性 | 精准设计引用 | 跨平台验证与 Linux 预留要求 | 完成门禁（Done） |
+| --- | --- | --- | --- | --- | --- | --- |
+| **T2.1** | `Wave 2.1` / `T1.1, T1.4` | 插件静态版本门禁（`scwc.pluginApiVersion: 3`）+ 插件后端宿主迁至 `utilityProcess.fork`（去 64 待答硬限转内存背压、注入 `GlobalContext.paths`、系统休眠/唤醒透传与 `system.allowPreventSleep`） | `[串行主干]` | `core-changes.md` §1、§6；`desktop-design.md` §1 Electron 运行时基线 | **Win + macOS 双平台实机实验**：验证 `utilityProcess` 加载 `.ts` + 虚拟 SDK 钩子、Windows Job Object/进程树终止与 macOS 子进程树清理；Linux 进程树终止预留接口与注释 | 缺失/`<3`/`>3` 版本拒绝拉起并保留旧数据；断连/卸载在 Win + macOS 零孤儿衍生子进程 |
+| **T2.2** | `Wave 2.2` / `T2.1` | `GlobalContext` / `WorkspaceContext` 分域注册与覆盖分派（`onWorkspacesChanged`、API/Channel/Command/Inspector/UI Handler 本区优先回退全局）+ 声明式 `ui.publish` / `watchGlobal` 版本水位快照协议 | `[串行主干]` `[写-审分离]` | `core-changes.md` §6 注册入口、声明式 UI 发布与监听、工作区列表订阅 | Win + macOS 双平台运行核心集成测试 | 完整覆盖 `G1→A2→G3` 矩阵、`watchGlobal` 开关差异、首读/刷新/重连水位防回退、撤销与后端换代隔离 |
+| **T2.3** | `Wave 2.3` / `T1.2, T2.2` | 插件启用三层裁决（废弃 `package.json.enabled`）+ `config-plugins.json5` 逐插件 `stopBackendWhenIdle` / `allowBrowserWakeBackend` 联动锁定（复用 `T1.2` 引擎）+ 核心异步追踪与 SDK 长任务句柄联合忙碌判定及空闲宽限卸载 | `[串行主干]` | `core-changes.md` §1 插件启用、新插件策略、插件后端空闲时的保留；`desktop-design.md` §4 | Win + macOS 双平台集成测试覆盖多工作区并发启停与卸载竞态 | 验证新插件默认关、工作区显式 `true` 覆盖全局禁用、忙碌判定准确、宽限期后干净卸载与新请求竞态安全 |
+| **T2.4** | `Wave 2.3` / `T1.2, T1.4, T2.2` | 命令历史、通知与任务作用域化（`scope: 'workspace' \| 'global'`）、禁用 `plugin enable/disable`/`exit`/`restart`、扩展 `server info`、撤下独立终端启动入口与产物、各插件独立 `config-plugins.sqlite`（`sensitive` 默认 `true` + 复用 `T1.2` 联动锁） | `[可并行]` | `core-changes.md` §1、§2、§3、§6 通知和任务范围 | Win + macOS 双平台验证独立终端入口已撤除、作用域隔离、临时区关窗延迟清理与带恢复标记跳过补清 | 双工作区并发命令历史、全局/本区通知任务可见性、插件配置默认敏感与无环校验全绿 |
+| **T2.5** | `Wave 2.4` / `T2.3, T2.4` | 黄金验证夹具升级：将 `projects/server/plugins/template` 完整迁移至 `pluginApiVersion: 3`（含配置联动/敏感标记、多工作区 UI、树、反馈与脚本 UI） | `[串行主干]` | `core-changes.md` §5、§6；`projects/server/plugins/template/` | **Win + macOS 双平台**跑通 `template` 全链路集成测试 | `template` 成为后续 Phase 3–7 的标准端到端测试插件；阶段封板后执行一次根 `aoci_maintain` |
+
+---
+
+### Phase 3：Electron 主进程壳层、协议护栏与窗口系统（`projects/electron/main` & `preload`，三文档运行时编排层）
+
+| 编号 | 执行波次 / 前置依赖 | 任务包 | 并发/审查属性 | 精准设计引用 | 跨平台验证与 Linux 预留要求 | 完成门禁（Done） |
+| --- | --- | --- | --- | --- | --- | --- |
+| **T3.1** | `Wave 3.1` / `T1.4, T2.3` | 工作区级 `Session` 工厂 + 三套自定义协议（`scwc-app://`、`scwc-asset://` 受控 CORS、`scwc-plugin://<pluginHost>/` 媒体 Range/流式/下载）+ 正式/开发双模式分层 CSP + 导航/重定向/弹窗/权限/下载护栏；**同步冻结 `WorkspaceSessionRegistry` 与 `ActiveWorkspaceGuard` 抽象接口** | `[串行主干]` `[写-审分离]` | `desktop-design.md` §2 协议、安全护栏、权限与下载管理；`core-changes.md` §1；`scwc-format.md` §2 | **Win + macOS 双平台实机实验**：验证跨源 `scwc-asset://` 字体/ESM/CSS、WASM/WebWorker、跨帧跳转拦截转系统浏览器、正式包零开发放宽分支、下载接入通知 | 正式模式 CSP 与导航拦截全过，桌面界面零回环 HTTP 端口依赖，抽象接口冻结 |
+| **T3.2** | `Wave 3.2` / `T2.2, T3.1` | 分域 Electron IPC 总线与最小 Preload（工作台分域 invoke/订阅、按发送方 `webContents` + 帧代数绑定授权并构造可信 `WorkspaceContext`、帧换代/销毁立即撤销旧授权与 `MessagePort`、移除 32 待答/空闲休眠/HTTP 租约） | `[串行主干]` | `desktop-design.md` §2 IPC 表、通信队列与连接恢复；`core-changes.md` §6 | Win + macOS 双平台实测帧刷新/销毁撤销、渲染器崩溃重建与请求恢复 | 伪造工作区/插件/标签/帧代数全部被主进程拒绝，旧文档迟到请求失效 |
+| **T3.3** | `Wave 3.3` / `T1.5, T3.2` | 工作区窗口生命周期编排（主窗/独立子窗管理、冷启动/单实例/三端统一 MRU 选窗、外来 `.scwc` 零执行信任核验与继承确认原生模态框、版本/权限只读及**受限单文件提权写助手**、关窗/退出/关机保存、临时区关主窗询问与跳过带标记补清，并实现 `ActiveWorkspaceGuard`） | `[串行主干]` `[写-审分离]` | `desktop-design.md` §2 子窗口、§3 工作区与文件菜单、开机启动与会话恢复、只读与提权；`scwc-format.md` §2、§4；`core-changes.md` §1、§3、§6 | **Win + macOS 双平台实机实验**：重点核对 Windows UAC 与 macOS 授权下的单文件受限提权（绝不提权整个应用）、macOS `app.on('activate')` 阻止默认行为统一走 MRU；Linux 提权与单实例差异预留接口与注释 | 信任零执行门禁、版本只读禁提权、权限只读导出/提权、主子窗重建与 MRU 选窗双平台通过 |
+| **T3.4** | `Wave 3.3`（接口隔离并行）→ `Wave 3.4`（接线联调） / 编码：`T3.1`；联调：`T3.3` | 插件包管理后台服务（目录/两种 ZIP 导入导出、替换版本门禁、删除与数据联动清理、开发者模式外部目录登记）+ 数据管理后台服务（四类分页、失联登记清理、单插件数据与 `session.clearStorageData({ origin })` 按源清理） | `[受控并行]` | `core-changes.md` §1 插件导入导出和删除；`desktop-design.md` §3 数据管理、§2 开发模式；`scwc-format.md` §4 | Win + macOS 双平台实测 ZIP 解包越界/大小写冲突/符号链接拒绝、外部开发目录不删源码、工作区 Session 按源清理 | 先基于 `T3.1` 抽象接口与 Mock 完成核心服务与单测，待 `T3.3` 完成后接入真实活跃工作区守护并通过双平台联调 |
+
+---
+
+### Phase 4：工作台前端、`webutils` 与构建插件迁移（`projects/web` + `webutils` + `vite-plugin`，三文档最密集显式联动）
+
+| 编号 | 执行波次 / 前置依赖 | 任务包 | 并发/审查属性 | 精准设计引用 | 跨平台验证与 Linux 预留要求 | 完成门禁（Done） |
+| --- | --- | --- | --- | --- | --- | --- |
+| **T4.1** | `Wave 4.1` / `T2.5, T3.1, T3.2` | `projects/vite-plugin/index.js` 默认 `base: '/'` 及托管构建适配；`projects/webutils` 跨源 `MessageChannel` 握手、页面按键代理与桌面 IPC 桥接（核验 `scwc-app://workbench` ↔ `scwc-plugin://<pluginHost>`、移除 `contentDocument` 访问） | `[串行主干]` | `desktop-design.md` §2；`core-changes.md` §6、§7；`projects/vite-plugin/index.js`、`projects/webutils/lib/workbench.ts` | Win + macOS 双平台运行 `vite-plugin` 与 `webutils` 构建及跨源测试 | `template` v3 前端无手动 `base` 构建并经 `scwc-plugin://` 正常握手通信 |
+| **T4.2** | `Wave 4.2` / `T3.2, T4.1` | `projects/web` 前端底座迁移（**独占 `root.ts`/`model.ts`/`store.ts` 骨架改造**）：通信层全面迁至 Electron IPC（移除 `local-config`/Token/工作台 WS/休眠/租约），布局模型升级 `schemaVersion: 3`（含 4 类 `tab.kind`），融合原生窗口控件标题栏、各区域独立缩放、固定自绘 `wb-context-menu`（隐藏 macOS 原生菜单开关） | `[串行主干]` | `desktop-design.md` §1、§2 窗口外观、缩放与上下文菜单；`scwc-format.md` §2 布局 | **Win + macOS 双平台实机实验**：核对 Windows 左上图标 + 右上原生控件 vs macOS 顶栏无图标 + 红绿灯避让、各区域独立缩放、所有浮层覆盖插件 `iframe` 无遮挡 | `projects/web` 全量 Vitest 通过，Win + macOS 视觉与层叠实机确认，底座封板 |
+| **T4.3** | `Wave 4.3` / `T3.3, T4.2` | 主窗/子窗渲染入口（子窗极简顶栏、单标签隐藏标签栏、跨窗拖出重建与首次提示、辅助侧栏不跨窗跟随）、底栏地址简显 `<插件目录>://<路由>` 与双向编辑、文件菜单与四段最近工作区、顶栏全动作命令化与桌面快捷键表；**预留 `beforeCloseTab` / `beforeCloseWorkspace` 拦截插槽与标签状态徽标扩展点** | `[串行主干]` | `desktop-design.md` §2 子窗、§3 文件菜单；`core-changes.md` §7 桌面快捷键；`scwc-format.md` §2 | **Win + macOS 双平台实机实验**：核对 `Ctrl` vs `Cmd`、`Mod+W`/`Mod+Shift+T`/`Mod+P`/`Mod+Shift+P`/`Mod+N`/`Mod+Shift+N`、四段最近工作区点击检查置灰与跨窗拖拽 | 主子窗权限与通知共享、未绑定菜单动作均可自定义绑定、关闭拦截插槽就绪 |
+| **T4.4a** | `Wave 4.4` / `T4.2, T4.3` | 普通文本文件与受管 JSON5 编辑器独立组件（挂载 `kind: 'file' \| 'config'` 标签、拖拽打开、不锁文件自动刷新、无效项键值低亮、锁定项仅值低亮、缺必填双红叹号并接入 `T4.3` 关闭拦截插槽实现保存/关窗三选一） | `[可并行]` | `scwc-format.md` §3；`desktop-design.md` §3、§4 | Win + macOS 双平台实机验证拖入文件、外部修改自动刷新、深浅主题低高亮对比度与受管配置拦截 | 文本/受管编辑、低高亮提示与缺必填拦截三选一双平台全绿 |
+| **T4.4b** | `Wave 4.4` / `T3.4, T4.2` | 设置页配置联动锁灰显与继承来源切换 + 数据管理四根树 UI（独立内部页面组件，不修改 `root.ts` 骨架） | `[可并行]` | `desktop-design.md` §3 数据管理、§4 配置联动锁定机制 | Win + macOS 双平台实机验证联动锁定灰显原因、工作区恢复跟随全局及数据管理四根树分页清理 | 设置页联动锁与数据管理四根树 UI 双平台全绿 |
+| **T4.4c** | `Wave 4.4` / `T2.4, T4.2` | 桌面工作台通知中心筛选改版（「全部」「未读」「错误」「插件」，按可信 `pluginId` 合并插件前后端通知 + 右侧「清除已读」） | `[可并行]` | `core-changes.md` §3 筛选和清理 | Win + macOS 双平台实机验证全局/本区已读清理同步、插件合并筛选与已卸载插件只读历史 | 通知中心筛选、合并展示与「清除已读」双平台全绿 |
+
+---
+
+### Phase 5：声明式 JSON 统一与外部浏览器双通道（`projects/shared` + `browser-extension` + `user-script` + `electron/main/bridge`）
+
+> Phase 4 接口稳定后，Phase 5 与 Phase 6 文件重叠极低，可跨阶段并行推进。
+
+| 编号 | 执行波次 / 前置依赖 | 任务包 | 并发/审查属性 | 精准设计引用 | 跨平台验证与 Linux 预留要求 | 完成门禁（Done） |
+| --- | --- | --- | --- | --- | --- | --- |
+| **T5.1** | `Wave 5.1` / `T4.2` | 统一桌面工作台与油猴/扩展的声明式 JSON 解析与执行引擎（异步任务加载/进度态、单设置行多控件联动与提交后清空输入框、组级未提交非空检查、油猴内置离线设置与核心下发配置同标签页合并展示） | `[串行主干]` | `core-changes.md` §4 声明式 JSON 解析与执行引擎统一改造需求 | Win + macOS 双平台运行 `shared` / `web` / `user-script` / `browser-extension` 联合 DOM 单测 | 保持宿主合理子集差异（桌面支持 `ui:`、浏览器端无），新联动与异步态三宿主一致 |
+| **T5.2** | `Wave 5.1` / `T2.3, T2.4` | 核心外部浏览器统一协议适配器（固定请求/统一 `accepted`/`ok`/`error` → `202`/`200`/`4xx-5xx`、内存字节预算背压与突发熔断、`allowBrowserWakeBackend` 按 `link-with` 异步唤醒、聚焦页通知与插件/站点来源跳转） | `[串行主干]` `[写-审分离]` | `core-changes.md` §1、§3、§4 通信通道与协议适配器 | Win + macOS 双平台集成测试验证 202 异步唤醒、200 同步轮询、取消与背压熔断 | 业务处理器与插件完全不感知 Native Messaging 与 HTTP 通道差异（与 `T5.1` 文件隔离，可同波次推进） |
+| **T5.3** | `Wave 5.2` / `T1.4, T5.1, T5.2` | Chromium Native Messaging 全链路：轻量宿主桥接程序（Windows 当前用户 Named Pipe 禁远程 / macOS `0600` UDS；多 `connectionId` 路由；超阈值如 `768 KiB` 透明自动分片重组绕过 1 MiB 限制；应用未启动仅返错不拉起）+ 启动幂等清单自注册 + 扩展侧改造（去端口/Token/旧存储、直连 `config-website.sqlite`、聚焦页通知与「清除已读」） | `[可并行]` `[写-审分离]` | `core-changes.md` §4；`desktop-design.md` §1 Native Messaging 宿主注册 | **Win + macOS 双平台真实 Chromium 实机实验**（Chrome/Edge）：验证清单自注册、多浏览器并发、>1 MiB 透明分片、主进程重启断连重连、应用未启动错提示；Linux UDS 与 `~/.config/...` 清单预留接口与注释 | 扩展无端口无令牌全链路跑通，插件后端发送 >1 MiB 数据无感知透明送达 |
+| **T5.4** | `Wave 5.2` / `T1.4, T5.1, T5.2` | 油猴脚本改造（仅顶层窗口、去 `iframe` 与 Token、回环 `POST + application/json + X-SCWC-Protocol` / 旧 `X-SCWC-Version` 返 `426` / 仅拒 `OPTIONS` 且无 `ACAO` 头、专用指纹接口、`GM_setValue` 缓存 `configuredPort` + `portHistory`、纯内存临时手动指定端口全状态机、`GM_setValue` 聚焦页通知队列、方案 A/B 旧 `localStorage` 清理） | `[可并行]` `[写-审分离]` | `core-changes.md` §4 油猴运行范围、端口发现、无令牌迁移与方案 A/B | **Win + macOS 双平台真实浏览器 + 油猴实机实验**：验证普通网页 `OPTIONS` 预检拦截、自动探测顺序、临时端口 3 态回退不死循环与方案 A/B 清理边界 | 权威端口 `server.port` 绝不因退避被回写；油猴离线不删旧数据、写入失败不删旧数据 |
+| **T5.5** | `Wave 5.2` / `T1.1, T4.3` | 桌面侧浏览器扩展快速访问安装向导（自定义菜单/输入、默认浏览器置顶且 Firefox/Safari 灰显、快速探测已安装 Chromium 排序、`browserExtensionDir` 按浏览器分目录解压、启动版本核对静默升级/高于警告、自动复制路径与 Chrome/Edge 直开） | `[可并行]` | `desktop-design.md` §1 浏览器扩展安装向导与快速访问流程 | **Win + macOS 双平台实机实验**：核对默认浏览器识别、已装 Chromium 探测、Chrome/Edge 直开与版本静默升级/警告；Linux 探测与启动预留接口与注释 | Win + macOS 均可一键引导完成扩展加载与版本升级提醒 |
+
+---
+
+### Phase 6：OS 原生体验、后台交互、日志诊断与自动更新（`projects/electron/main`）
+
+| 编号 | 执行波次 / 前置依赖 | 任务包 | 并发/审查属性 | 精准设计引用 | 跨平台验证与 Linux 预留要求 | 完成门禁（Done） |
+| --- | --- | --- | --- | --- | --- | --- |
+| **T6.1** | `Wave 6.1` / `T3.3, T4.3` | 托盘/菜单栏/Dock 驻留（闪烁态左键开输入窗/非闪烁态左键无效、右键菜单）、零窗口退出二次确认窗、macOS 主进程接管双击 `Cmd+Q` 无边框 HUD（含零窗口态）、原生 `dialog.showMessageBox` 关于窗、`.scwc` 文件关联与 `scwc://` 纯只读白名单深链；**冻结 `TrayController`、`ShutdownCoordinator` 与 `WindowFocusCoordinator` 三个主进程协调器接口** | `[串行主干]` | `desktop-design.md` §1 深链、§2 关于窗、§3 关窗后台运行与退出；`core-changes.md` §7 | **Win + macOS 双平台实机实验**：Win 托盘 + `query-session-end`/零窗关机信号；macOS 菜单栏/Dock 切换 + 零窗双击 `Cmd+Q` HUD + `open-file`/`open-url` + `powerMonitor.shutdown`；Linux 状态区/`.desktop` 预留接口与注释 | 非法/写操作 `scwc://` 深链一律静默拒绝；零窗口退出确认与关机保存双平台实测通过；三协调器接口冻结 |
+| **T6.2** | `Wave 6.2` / `T2.4, T6.1` | 后台任务独立临时输入窗（`notification` / `immediate` 模式、全屏延后与降级通知闪烁、打开停闪/未答完关闭复闪、多请求排队与跨端终端共用单结果，接入 `T6.1` `TrayController`）+ 宿主任务进度窗口 | `[可并行]` | `desktop-design.md` §3 后台任务临时输入；`core-changes.md` §6 后台输入归属与队列 | **Win + macOS 双平台实机实验**：覆盖系统通知点击、全屏应用降级与恢复、多显示器定位、零工作区窗口与托盘/菜单栏闪烁周期 | 后台输入归属严禁被前台工作区劫持；全屏场景无死等、不穿透抢焦 |
+| **T6.3** | `Wave 6.2` / `T1.4, T6.1` | 虚拟桌面身份查询/登录恢复/手动切桌与仅提升同桌面子窗（接入 `T6.1` `WindowFocusCoordinator`，读写 `state.json` `virtualDesktop`）+ 桌面原生系统通知接入 Electron `Notification`（移除旧 macOS 通知辅助应用与 SnoreToast） | `[可并行]` `[写-审分离]` | `desktop-design.md` §3 开机启动与虚拟桌面恢复、§3 存储位置盘点 #27；`scwc-format.md` §2 | **Win + macOS 双平台实机实验**：Win `IVirtualDesktopManager` 实测（含切桌/同桌排序/移除桌面与外接屏）；macOS 普通/分屏 Space 实测；Linux Wayland/X11 预留接口与注释 | 跨桌面切窗无多余提示、非本桌面子窗不被误拉起；原生通知双平台正常弹出与撤回 |
+| **T6.4** | `Wave 6.2` / `T1.1, T1.2, T2.4` | 统一批量缓冲日志系统（句柄复用、内存字节计轮转、`error`/`fatal`/退出冲刷）+ 启动崩溃日志提醒（忽略下次仍提醒、导出后删除）+ 三层允许清单诊断导出（插件配置两级原子化勾选、默认敏感、复用 `T1.2` 输出实际生效值、通用路径/URL 脱敏） | `[可并行]` `[写-审分离]` | `desktop-design.md` §3 崩溃日志与诊断导出、§5 日志系统；`core-changes.md` §1；`scwc-format.md` §2 | **Win + macOS 双平台实机实验**：验证日志轮转/换址、模拟崩溃后重启提醒、导出包路径脱敏（Win 盘符与 macOS `/Users/...` 均归一）与敏感项剥离 | 导出包经自动化检查确认不含 `browser-session/`、`config-website.sqlite`、`redis.password` 及未勾选敏感插件配置 |
+| **T6.5** | `Wave 6.2` / `T3.3, T6.1` | GitHub Release 四档自动更新（`manual`/`check`/`download`/`install`、断点续传与校验、接入 `T6.1` `ShutdownCoordinator` 完成重启前在途任务确认与工作区自动恢复） | `[可并行]` | `desktop-design.md` §3 应用更新 | **Win + macOS 双平台实机实验**：Win NSIS `/S` 静默升级重启；macOS 签名 `.zip` 路径 + 无证书 DMG 挂载监测回退（含覆盖成功自动 `hdiutil detach` 与取消保留 DMG 缓存）；Linux AppImage 预留接口与注释 | 双平台更新、重启前任务拦截与重启后带标记工作区自动恢复验证通过 |
+
+---
+
+### Phase 7：CI/CD 打包与全量实机验收
+
+| 编号 | 执行波次 / 前置依赖 | 任务包 | 并发/审查属性 | 精准设计引用 | 跨平台验证与 Linux 预留要求 | 完成门禁（Done） |
+| --- | --- | --- | --- | --- | --- | --- |
+| **T7.1** | `Wave 7.1` / `Phase 1–6` | `projects/electron/build/` 桌面独立构建打包链（彻底独立于旧 SEA/外置 Node 脚本，随包携带 Chromium 解压扩展与 Native Messaging 桥接器）+ `.github/workflows/` 测试与发布双流水线 | `[串行主干]` | `desktop-design.md` §1 项目边界、§5 GitHub Actions 自动化测试与构建 | 流水线启用 **Windows (NSIS) + macOS (DMG 及签名 `.zip`)** Runner 自动化测试与构建；Linux AppImage Job 仅保留注释模板暂不启用 | Tag/手动触发可稳定产出 Win NSIS 与 macOS DMG 正式包及更新元数据 |
+| **T7.2** | `Wave 7.2` / `T7.1` | 全量实机验收：逐条核对 [core-changes.md#5](../迁移设计/core-changes.md#5-首版验收) 与 [desktop-design.md#5](../迁移设计/desktop-design.md#验收) 全部验收场景 | `[串行主干]` | `core-changes.md` §5；`desktop-design.md` §5；`scwc-format.md` §1–§4 | **Windows + macOS 双平台正式安装包逐项实机签收**；Linux 标记“已预留接口与注释，暂不实现/不实验” | 验收表零未决阻断项，正式包 100% 脱离回环端口运行桌面 UI |
+| **T7.3** | `Wave 7.3` / `T7.2` | 全仓稳定收尾：清理临时过渡代码、复核 `docs/env&limit.txt`、执行根目录 `aoci_maintain` 对齐完整仓库认知索引 | `[串行主干]` | `AGENTS.md`；`docs/env&limit.txt` | 校验 `tsc -b`、`oxlint`、全测试及 AOCI `aligned=true` | 仓库与 AOCI 全面对齐，迁移收官 |
+
+---
+
+## 4. 进度与跨平台验证台账
+
+> 每次完成一个任务卡后，仅将 5 行结构化交接摘要回填至对应行（或单独维护 `docs/desktop/plan/tasks/Txx.md`），下一会话从干净上下文重新起步。
+
+| 任务 | 波次 | 状态 | 冻结契约 / 核心改动 | Windows 验证 | macOS 验证 | Linux 预留 | 交接备注 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| T0.1 | `Wave 0.1` | `待开始` | — | `待实测` | `待实测` | `预留接口` | 脚手架、锁版与静态架构护栏（见 `tasks/T0.1.md`） |
+| T0.2 | `Wave 0.2` | `待开始` | — | `待实测` | `待实测` | `预留接口` | `better-sqlite3` ABI 与 `utilityProcess` 探针（见 `tasks/T0.2.md`） |
+| T0.3 | `Wave 0.2` | `待开始` | — | `待实测` | `待实测` | `N/A` | 工作区 `Session`、三协议与安全护栏探针（见 `tasks/T0.3.md`） |
+| T0.4 | `Wave 0.2` | `待开始` | — | `待实测` | `待实测` | `预留接口` | 本机管道与 Chromium Native Messaging 探针（见 `tasks/T0.4.md`） |
+| T0.5 | `Wave 0.3` | `待开始` | — | `待实测` | `待实测` | `预留接口` | Phase 0 双平台收口、限制回写与 AOCI 对齐（见 `tasks/T0.5.md`） |
+| T1.0 | `Wave 1.0` | `待开始` | — | `待实测` | `待实测` | `N/A` | 跨文档纯契约与纯函数冻结 |
+| T1.1 | `Wave 1.1` | `待开始` | — | `待实测` | `待实测` | `预留接口` | — |
+| T1.2 | `Wave 1.1` | `待开始` | — | `待实测` | `待实测` | `N/A` | — |
+| T1.3 | `Wave 1.1` | `待开始` | — | `待实测` | `待实测` | `N/A` | — |
+| T1.4 | `Wave 1.2` | `待开始` | — | `待实测` | `待实测` | `N/A` | — |
+| T1.5 | `Wave 1.3` | `待开始` | — | `待实测` | `待实测` | `预留接口` | — |
+| T2.1 | `Wave 2.1` | `待开始` | — | `待实测` | `待实测` | `预留接口` | — |
+| T2.2 | `Wave 2.2` | `待开始` | — | `待实测` | `待实测` | `N/A` | — |
+| T2.3 | `Wave 2.3` | `待开始` | — | `待实测` | `待实测` | `N/A` | — |
+| T2.4 | `Wave 2.3` | `待开始` | — | `待实测` | `待实测` | `N/A` | — |
+| T2.5 | `Wave 2.4` | `待开始` | — | `待实测` | `待实测` | `N/A` | — |
+| T3.1 | `Wave 3.1` | `待开始` | — | `待实测` | `待实测` | `预留接口` | — |
+| T3.2 | `Wave 3.2` | `待开始` | — | `待实测` | `待实测` | `N/A` | — |
+| T3.3 | `Wave 3.3` | `待开始` | — | `待实测` | `待实测` | `预留接口` | — |
+| T3.4 | `Wave 3.3→3.4` | `待开始` | — | `待实测` | `待实测` | `N/A` | 接口隔离并行，T3.3 后联调接线 |
+| T4.1 | `Wave 4.1` | `待开始` | — | `待实测` | `待实测` | `N/A` | — |
+| T4.2 | `Wave 4.2` | `待开始` | — | `待实测` | `待实测` | `N/A` | 独占 `root.ts`/`model.ts`/`store.ts` |
+| T4.3 | `Wave 4.3` | `待开始` | — | `待实测` | `待实测` | `N/A` | 预留关闭拦截插槽与徽标扩展点 |
+| T4.4a | `Wave 4.4` | `待开始` | — | `待实测` | `待实测` | `N/A` | 文本与受管 JSON5 编辑器 |
+| T4.4b | `Wave 4.4` | `待开始` | — | `待实测` | `待实测` | `N/A` | 设置页联动锁与数据管理四根树 UI |
+| T4.4c | `Wave 4.4` | `待开始` | — | `待实测` | `待实测` | `N/A` | 工作台通知中心筛选与清除已读 |
+| T5.1 | `Wave 5.1` | `待开始` | — | `待实测` | `待实测` | `N/A` | — |
+| T5.2 | `Wave 5.1` | `待开始` | — | `待实测` | `待实测` | `N/A` | — |
+| T5.3 | `Wave 5.2` | `待开始` | — | `待实测` | `待实测` | `预留接口` | — |
+| T5.4 | `Wave 5.2` | `待开始` | — | `待实测` | `待实测` | `N/A` | — |
+| T5.5 | `Wave 5.2` | `待开始` | — | `待实测` | `待实测` | `预留接口` | — |
+| T6.1 | `Wave 6.1` | `待开始` | — | `待实测` | `待实测` | `预留接口` | 冻结 Tray/Shutdown/WindowFocus 协调器 |
+| T6.2 | `Wave 6.2` | `待开始` | — | `待实测` | `待实测` | `预留接口` | — |
+| T6.3 | `Wave 6.2` | `待开始` | — | `待实测` | `待实测` | `预留接口` | — |
+| T6.4 | `Wave 6.2` | `待开始` | — | `待实测` | `待实测` | `N/A` | — |
+| T6.5 | `Wave 6.2` | `待开始` | — | `待实测` | `待实测` | `预留接口` | — |
+| T7.1 | `Wave 7.1` | `待开始` | — | `待实测` | `待实测` | `预留注释` | — |
+| T7.2 | `Wave 7.2` | `待开始` | — | `待实测` | `待实测` | `预留接口` | — |
+| T7.3 | `Wave 7.3` | `待开始` | — | `待实测` | `待实测` | `N/A` | — |
+
+---
+
+## 5. 标准单会话任务卡模板（`docs/desktop/plan/tasks/Txx.md`）
+
+每次新开 AI 实现会话时，复制并填写以下模板作为任务输入，确保上下文边界严格受控：
+
+```markdown
+# 任务卡：Txx <简短任务名>
+
+## 0. 波次与依赖边界
+- **所属波次（Wave）**：`Wave x.y`
+- **强前置依赖（Depends On）**：`Txx, Tyy`（确认上述任务均已验收合入后再启动）
+- **独占写权限文件（热点文件所有权）**：明确列出本卡允许修改的核心聚合文件（如 `root.ts` / `store.ts` / 主进程协调器）；同波次并行卡严禁写入同一核心聚合文件。
+
+## 1. 目标（In-Scope）
+- 本任务要实现的具体交付物（控制在 3~8 个核心文件）。
+
+## 2. 禁止越界（Out-of-Scope）
+- 明确列出本任务不得修改的模块与目录，避免顺手改坏相邻阶段接口或同波次并行卡资产。
+
+## 3. 权威输入（只读以下切片）
+- 设计文档切片：`<文件名> §<章节>`（仅读本任务相关章节）
+- 环境与依赖约束：`AGENTS.md`（严禁读取 `node_modules` 源码，仅使用文档公开接口）、`docs/env&limit.txt`、`docs/desktop/plan/ARCHITECTURE.md`（单向依赖、平台收敛、组合根与反过度设计红线）
+- 已冻结契约：`<projects/shared/... 或前置协调器接口>`
+
+## 4. 必须守住的红线不变量（Invariants）
+1. <不变量 1>
+2. <不变量 2>
+3. Linux 相关分支仅预留接口签名与 `TODO(linux)` 注释，不写实现、不执行 Linux 实验。
+
+## 5. 验收门禁（Done Definition）
+- 单元测试/集成测试覆盖全部红线不变量；
+- 跨平台实验验证：分别在 **Windows** 与 **macOS** 验证 `<具体实验项>` 并记录实测结果；
+- `tsc -b`、受影响包 `vitest`、`oxlint` 全绿，并通过 [ARCHITECTURE.md §5](./ARCHITECTURE.md#5-任务卡与写-审分离架构自检清单) 架构自检清单（依赖方向、无隐式全局单例、平台收敛、克制抽象）；
+- 结束后输出 5 行交接摘要回填 `docs/desktop/plan/ROADMAP.md`（不在单任务中途执行 `aoci_maintain`）。
+```

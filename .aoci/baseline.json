@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-10-18T10:54:05Z",
-  "updated_at": "2026-12-07T01:27:29Z",
+  "updated_at": "2026-12-23T08:56:40Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -41,9 +41,9 @@
     },
     "AGENTS.md": {
       "role": "index",
-      "sha256": "030312a052a5828c300049865b1da91221df7ec448519f95fd1b8fc87aefc926",
-      "size": 15248,
-      "normalized_sha256": "030312a052a5828c300049865b1da91221df7ec448519f95fd1b8fc87aefc926"
+      "sha256": "69b3b6bc466c4defe64604fb7bf8e4b8d2465061c0d49682e00ba21baf0d3ffa",
+      "size": 15482,
+      "normalized_sha256": "69b3b6bc466c4defe64604fb7bf8e4b8d2465061c0d49682e00ba21baf0d3ffa"
     },
     "LICENSE": {
       "role": "index",
@@ -59,9 +59,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "571415b39f5ae0b83db390f6bd843d3a3ec8c352a9a756237d138297f5b442b9",
-      "size": 256806,
-      "normalized_sha256": "571415b39f5ae0b83db390f6bd843d3a3ec8c352a9a756237d138297f5b442b9"
+      "sha256": "c01de77bc14346112f8b5c10b955c6f6fa09770f2ec3a14de2ed9e253202c273",
+      "size": 256908,
+      "normalized_sha256": "c01de77bc14346112f8b5c10b955c6f6fa09770f2ec3a14de2ed9e253202c273"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -123,29 +123,53 @@
       "size": 17828,
       "normalized_sha256": "4a3f1b465669072147ee9d0a116db235acbb86287c249be83a1a28b0d10ce6b0"
     },
-    "docs/desktop/core-changes.md": {
+    "docs/desktop/plan/ROADMAP.md": {
       "role": "observe",
-      "sha256": "a05ae8db0cdb09d10ad93cc66c5dd655af779f5aefa0150e081505bb6822b328",
-      "size": 20861,
-      "normalized_sha256": "a05ae8db0cdb09d10ad93cc66c5dd655af779f5aefa0150e081505bb6822b328"
+      "sha256": "29a13ec9ce3cabdc97b86d775f88d470085052caa71678d638c3007d724c29c8",
+      "size": 33394,
+      "normalized_sha256": "29a13ec9ce3cabdc97b86d775f88d470085052caa71678d638c3007d724c29c8"
     },
-    "docs/desktop/desktop-design.md": {
+    "docs/desktop/优化提示词/可能存在的问题.md": {
       "role": "observe",
-      "sha256": "ecd7be90f537c001540c56e23f826ca82650998b79a41c21d2dde236c4784802",
-      "size": 40716,
-      "normalized_sha256": "ecd7be90f537c001540c56e23f826ca82650998b79a41c21d2dde236c4784802"
+      "sha256": "ef1c7518c2e14e659aa1d40fb0d767d7c3319980150f1a29310f62d25dec6565",
+      "size": 130,
+      "normalized_sha256": "ef1c7518c2e14e659aa1d40fb0d767d7c3319980150f1a29310f62d25dec6565"
     },
-    "docs/desktop/scwc-format.md": {
+    "docs/desktop/优化提示词/文档审核优化1.md": {
       "role": "observe",
-      "sha256": "d951405df9d974a3e7ff903363243dcb0368db30cccdae7decd27b8b64dfe0b1",
-      "size": 14848,
-      "normalized_sha256": "d951405df9d974a3e7ff903363243dcb0368db30cccdae7decd27b8b64dfe0b1"
+      "sha256": "0a992b4ab9efb04d6cd9d9159de3397f611370d111d8d52012e4a6ebdec1a63c",
+      "size": 20018,
+      "normalized_sha256": "0a992b4ab9efb04d6cd9d9159de3397f611370d111d8d52012e4a6ebdec1a63c"
+    },
+    "docs/desktop/优化提示词/文档审核优化2.md": {
+      "role": "observe",
+      "sha256": "8e5faf06945010c07f2f6dbe48388d9c4af077068391ba69079e8a63e5a9dae6",
+      "size": 6069,
+      "normalized_sha256": "8e5faf06945010c07f2f6dbe48388d9c4af077068391ba69079e8a63e5a9dae6"
+    },
+    "docs/desktop/迁移设计/core-changes.md": {
+      "role": "observe",
+      "sha256": "f754a6e45d0a036f82a5bbe8a2ed49538243a54b897e48e38b0ecd960245191f",
+      "size": 76326,
+      "normalized_sha256": "f754a6e45d0a036f82a5bbe8a2ed49538243a54b897e48e38b0ecd960245191f"
+    },
+    "docs/desktop/迁移设计/desktop-design.md": {
+      "role": "observe",
+      "sha256": "32375fcf91b50127adbc0d52dd9becf51ae6ece374eb2c4d8525242047015917",
+      "size": 134214,
+      "normalized_sha256": "32375fcf91b50127adbc0d52dd9becf51ae6ece374eb2c4d8525242047015917"
+    },
+    "docs/desktop/迁移设计/scwc-format.md": {
+      "role": "observe",
+      "sha256": "5f0915987653367ed9bca90d55b74b46ab4925db936d8b4848e610988825c71d",
+      "size": 29053,
+      "normalized_sha256": "5f0915987653367ed9bca90d55b74b46ab4925db936d8b4848e610988825c71d"
     },
     "docs/env\u0026limit.txt": {
       "role": "observe",
-      "sha256": "4de7a86b68170cf59fb4767a698ad0d0bc197a4c40ca21b8c574116d2a11744c",
-      "size": 3414,
-      "normalized_sha256": "4de7a86b68170cf59fb4767a698ad0d0bc197a4c40ca21b8c574116d2a11744c"
+      "sha256": "dc84005d0cb1c753bea22b8756a5b55d70147630fd51e40ad2bbf5f82168ada4",
+      "size": 3571,
+      "normalized_sha256": "dc84005d0cb1c753bea22b8756a5b55d70147630fd51e40ad2bbf5f82168ada4"
     },
     "docs/plugins/configuration.md": {
       "role": "observe",
@@ -269,9 +293,9 @@
     },
     "docs/待办设计.md": {
       "role": "observe",
-      "sha256": "c1d18839c37eb6030269a87619c188ebf15686341e864e09f677cd461ccee43b",
-      "size": 104987,
-      "normalized_sha256": "c1d18839c37eb6030269a87619c188ebf15686341e864e09f677cd461ccee43b"
+      "sha256": "35ab5b8206759b898b3065858e5cbe4f5596a238ca22e162d9bb253935a10932",
+      "size": 105372,
+      "normalized_sha256": "35ab5b8206759b898b3065858e5cbe4f5596a238ca22e162d9bb253935a10932"
     },
     "oxfmt.config.ts": {
       "role": "index",
@@ -7453,9 +7477,9 @@
     },
     "projects/server/utils/writeData.ts": {
       "role": "index",
-      "sha256": "bc217fd47d35cfb04fc94821483f4819f91a5272e2866b454b84b789b372a6d4",
-      "size": 5392,
-      "normalized_sha256": "bc217fd47d35cfb04fc94821483f4819f91a5272e2866b454b84b789b372a6d4"
+      "sha256": "6dfc801899936108fce16b043bfd74a80ba704ccec1c8f5225917581f707812a",
+      "size": 5697,
+      "normalized_sha256": "6dfc801899936108fce16b043bfd74a80ba704ccec1c8f5225917581f707812a"
     },
     "projects/server/vitest.config.ts": {
       "role": "index",

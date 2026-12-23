@@ -3,7 +3,7 @@
 ===/Users/xunji/Documents/Develop/selectively-crawl-web-content/===
 .gitattributes[FR4T]: F:统一检出换行 | R:- | A:* text=auto eol=lf | S:强制LF覆盖autocrlf，避免原始字节Baseline出现整仓伪漂移
 .gitignore[FC5M]: F:界定版本控制资产 | R:- | A:Git 忽略规则 | S:生成 Web、工具包和本机 MCP 配置不跟踪；插件模板及终端 scwc 有显式例外
-AGENTS.md[SG8S]: F:约定仓库认知使用与约束入口 | R:code:docs/env&limit.txt | A:Agent执行合同 | S:任务先核验AOCI版本再读约束；压缩后强制完整重载且只尝试一次认知证明；普通插件不维护根索引，template由根维护；限制文档重建时保留
+AGENTS.md[SG8S]: F:约定仓库认知使用、外部依赖边界与约束入口 | R:code:docs/env&limit.txt | A:Agent执行合同 | S:任务先核验AOCI版本再读约束；禁读node_modules源码且仅用文档公开接口；压缩后强制完整重载并仅试一次证明；普通插件不维护根索引，template由根维护；限制文档重建保留
 LICENSE[SG2T]: F:授予使用许可 | R:- | A:MIT许可条款 | S:再分发须保留版权及许可声明
 bun.lock[FV5L]: F:锁定工作区及外部依赖解析 | R:code:package.json,code:projects/shared/package.json | A:lockfileVersion,configVersion,workspaces,packages | S:八个工作区版本与根包同步；default-browser及平台依赖保持锁定解析
 oxfmt.config.ts[FQ4T]: F:约束源码格式 | R:code:package.json | A:defineConfig | S:只格式化TS，LF及两空格；忽略构建目录与编辑器配置
@@ -1119,7 +1119,7 @@ log.ts[CO7S]: F:路由调用日志与绑定通知工厂 | R:code:projects/server
 strValidation.ts[LS4T]: F:替换路径危险字符 | R:- | A:strValidation | S:只替换所列Windows禁用字符，不做完整路径或目录穿越校验
 tryCatch.ts[CR5S]: F:归一同步异步错误 | R:- | A:default tryCatch,isPromiseLike,createTryCatch | S:基础包装把非Error转换为Error；定制包装保留原错误并标识是否为预期类型
 url.ts[KN5T]: F:比较URL主机名 | R:- | A:isSameDomain | S:仅比较hostname，不比较协议和端口；无效URL记录错误并返回false
-writeData.ts[PD6S]: F:保存采集原始数据 | R:code:projects/server/utils/fetchImage.ts | A:writeData,writeDataURL | S:data.json以数组追加且整文件同步重写；网络图片后缀固定png并不转码；直接writeDataURL不创建父目录
+writeData.ts[PD6S]: F:保留已废弃的旧版采集数据与图片写入工具 | R:code:projects/server/utils/fetchImage.ts | A:writeData,writeDataURL | S:已废弃仅作参考且不纳入桌面迁移；data.json同步整文件重写，网络图固定png，直接writeDataURL不建父目录
 user-script.test.ts[TU5S]: F:验证脚本安装链接与系统启动失败处理 | R:code:projects/server/utils/user-script.ts | A:Vitest用例 | S:伪时钟验证延迟失败通知，启动链接清凭据且使用实际端口；产物缺失不能调用浏览器
 user-script.ts[IU7S]: F:在默认浏览器唤起用户脚本安装并通知确定失败 | R:code:projects/server/common/paths.ts,code:projects/server/common/env.ts,code:projects/server/workbench/notifications.ts | A:userScriptPath,userScriptUrl,requireUserScript,openUserScriptInstaller,notifyUserScriptFailure | S:源码与发行资源位置分离，绑定通配主机转localhost且链接清凭据；系统提交成功不证明油猴接管，迟到启动器失败仍通知
 browser-extension.test.ts[TU6S]: F:验证扩展安装浏览器选择与系统转交 | R:code:projects/server/utils/browser-extension.ts | A:Vitest用例 | S:平台启动器被mock；覆盖Safari警告、未知浏览器拒启、缺产物和迟到失败；成功只证明请求已转交
