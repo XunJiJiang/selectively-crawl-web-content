@@ -36,6 +36,7 @@
     "test:core-bundled-node": "node projects/server/scripts/smoke-bundled-node.ts",
     "test:scripts": "node --test projects/scripts/*.test.ts",
     "test": "vitest",
+    "smoke:electron": "cd projects/electron && bun run smoke",
     "lint": "oxlint",
     "fmt": "oxfmt"
   },
@@ -119,5 +120,8 @@
   "peerDependencies": {},
   "engines": {
     "node": "^24"
-  }
+  },
+  "trustedDependencies": [
+    "electron"
+  ]
 }

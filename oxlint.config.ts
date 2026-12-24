@@ -1,5 +1,28 @@
 import { defineConfig, type DummyRuleMap } from 'oxlint';
 
+const noNodeModulesPatterns = [
+  {
+    group: ['node_modules', 'node_modules/**', '**/node_modules/**'],
+    message: '禁止直接导入 node_modules 路径；请仅通过公开包名与官方文档接口导入第三方依赖。',
+  },
+];
+
+const noElectronPaths = [
+  {
+    name: 'electron',
+    message:
+      '禁止在 projects/shared、projects/server、projects/web 及纯逻辑子模块（pure/）中直接导入 electron；请通过宿主注入窄接口解耦。',
+  },
+];
+
+const noElectronPatterns = [
+  {
+    group: ['electron/*'],
+    message:
+      '禁止在 projects/shared、projects/server、projects/web 及纯逻辑子模块（pure/）中直接导入 electron 子路径。',
+  },
+];
+
 const rules: DummyRuleMap = {
   'eslint/curly': ['error', 'all'],
   'import/namespace': 'error',
@@ -124,6 +147,12 @@ const rules: DummyRuleMap = {
       js: 'always',
     },
   ],
+  'eslint/no-restricted-imports': [
+    'error',
+    {
+      patterns: noNodeModulesPatterns,
+    },
+  ],
 };
 
 export default defineConfig({
@@ -156,6 +185,7 @@ export default defineConfig({
         'projects/web/**/*.ts',
         'projects/webutils/**/*.ts',
         'projects/shared/**/*.ts',
+        'projects/electron/preload/**/*.ts',
       ],
       env: {
         browser: true,
@@ -163,10 +193,91 @@ export default defineConfig({
       },
     },
     {
-      files: ['projects/server/**/*.ts', 'projects/server/scripts/**/*.ts'],
+      files: [
+        'projects/server/**/*.ts',
+        'projects/server/scripts/**/*.ts',
+        'projects/electron/main/**/*.ts',
+        'projects/electron/build/**/*.ts',
+        'projects/electron/probes/**/*.ts',
+        'projects/electron/vitest.config.ts',
+      ],
       env: {
         node: true,
         es2026: true,
+      },
+    },
+    {
+      // Wave 0.2 probes: browser page/extension fixtures use `.js`/`.mjs` without modifying root configs.
+      files: ['projects/electron/probes/**/*.{js,mjs}'],
+      env: {
+        browser: true,
+        node: true,
+        es2026: true,
+      },
+    },
+    {
+      files: [
+        'projects/shared/**/*.ts',
+        'projects/server/**/*.ts',
+        'projects/electron/main/**/pure/**/*.ts',
+      ],
+      rules: {
+        'eslint/no-restricted-imports': [
+          'error',
+          {
+            paths: noElectronPaths,
+            patterns: [...noNodeModulesPatterns, ...noElectronPatterns],
+          },
+        ],
+      },
+    },
+    {
+      files: ['projects/web/**/*.ts'],
+      rules: {
+        'eslint/no-restricted-imports': [
+          'error',
+          {
+            paths: [
+              ...noElectronPaths,
+              {
+                name: '@scwc/electron',
+                message: '禁止 projects/web 直接导入 projects/electron 模块。',
+              },
+            ],
+            patterns: [
+              ...noNodeModulesPatterns,
+              ...noElectronPatterns,
+              {
+                group: ['@scwc/electron/*', '**/projects/electron/**', '../**/electron/**'],
+                message: '禁止 projects/web 直接导入 projects/electron 模块。',
+              },
+            ],
+          },
+        ],
+      },
+    },
+    {
+      files: ['projects/electron/preload/**/*.ts'],
+      rules: {
+        'eslint/no-restricted-imports': [
+          'error',
+          {
+            patterns: [
+              ...noNodeModulesPatterns,
+              {
+                group: [
+                  '../main',
+                  '../main/**',
+                  '../../main',
+                  '../../main/**',
+                  '../../../main/**',
+                  '**/projects/electron/main/**',
+                ],
+                message: '禁止 preload 导入主进程模块（../main/**）。',
+              },
+            ],
+          },
+        ],
       },
     },
   ],

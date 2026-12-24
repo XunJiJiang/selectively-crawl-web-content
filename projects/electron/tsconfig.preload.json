@@ -1,0 +1,27 @@
+{
+  // Preload isolation boundary.
+  // Note: Under BrowserWindow `sandbox: true`, preload scripts must be compiled/bundled to JS
+  // for runtime execution rather than loading raw `.ts` directly.
+  // Mount this file into root `tsconfig.json` `references` in T3.2 once `preload/*.ts` exists
+  // (TypeScript emits TS18003 if a referenced project matches zero input files).
+  "compilerOptions": {
+    "tsBuildInfoFile": "../../node_modules/.tmp/tsconfig.electron.preload.tsbuildinfo",
+    "target": "ES2022",
+    "lib": ["ES2023", "DOM"],
+    "module": "ESNext",
+    "rootDir": "./preload",
+    "skipLibCheck": true,
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "moduleDetection": "force",
+    "noEmit": true,
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "erasableSyntaxOnly": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUncheckedSideEffectImports": true
+  },
+  "include": ["preload/**/*.ts"]
+}

@@ -1,0 +1,25 @@
+{
+  // Electron main/build/test TypeScript boundary.
+  // Wave 0.2 `probes/` convention: browser page/extension fixtures use `.js`/`.mjs`,
+  // and `probes/**` MUST NOT contain `package.json` (to avoid `sync-versions.ts` rewriting fixtures).
+  "compilerOptions": {
+    "tsBuildInfoFile": "../../node_modules/.tmp/tsconfig.electron.tsbuildinfo",
+    "target": "ES2022",
+    "lib": ["ES2023"],
+    "module": "ESNext",
+    "skipLibCheck": true,
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "moduleDetection": "force",
+    "noEmit": true,
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "erasableSyntaxOnly": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUncheckedSideEffectImports": true
+  },
+  "include": ["main/**/*.ts", "build/**/*.ts", "probes/**/*.ts", "vitest.config.ts"],
+  "exclude": ["preload/**", "dist/**", "out/**", "release/**"]
+}

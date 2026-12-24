@@ -9,6 +9,7 @@ export default defineConfig({
       'projects/terminal',
       'projects/shared',
       'projects/browser-extension',
+      'projects/electron',
     ],
   },
 });

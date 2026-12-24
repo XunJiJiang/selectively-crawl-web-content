@@ -1,0 +1,16 @@
+{
+  "name": "@scwc/electron",
+  "version": "3.4.21",
+  "private": true,
+  "description": "SCWC Electron desktop host workspace.",
+  "type": "module",
+  "main": "./main/index.ts",
+  "scripts": {
+    "build": "node ../scripts/sync-versions.ts && tsc -b",
+    "smoke": "electron . --smoke",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "electron": "45.8.2"
+  }
+}
