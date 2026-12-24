@@ -165,7 +165,7 @@
 
 | 任务 | 波次 | 状态 | 冻结契约 / 核心改动 | Windows 验证 | macOS 验证 | Linux 预留 | 交接备注 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| T0.1 | `Wave 0.1` | `Win已测/待macOS` | `projects/electron`（锁 `electron@45.8.2`、根 `trustedDependencies`、`main/bootstrap.ts`、`main/platform/index.ts`、`main/index.ts`）、`tsconfig`（含 `tsconfig.preload.json` 与 `probes/` 约定）、`oxlint.config.ts` 边界规则、`vitest.config.ts` | `通过`（`electron 45.8.2` / 内置 `node 24.24.0` / `modules 150` / 宿主机 `v26.12.1`；直载 `.ts` 退出 0；静态护栏与单测全过） | `待实测` | `已预留（main/platform/index.ts 含 linux 分支与 TODO(linux)）` | 见下方 T0.1 交接摘要 |
+| T0.1 | `Wave 0.1` | `已完成` | `projects/electron`（锁 `electron@45.8.2`、根 `trustedDependencies`、`main/bootstrap.ts`、`main/platform/index.ts`、`main/index.ts`）、`tsconfig`（含 `tsconfig.preload.json` 与 `probes/` 约定）、`oxlint.config.ts` 边界规则、`vitest.config.ts` | `通过`（`electron 45.8.2` / 内置 `node 24.24.0` / `modules 150` / 宿主机 `v26.12.1`；直载 `.ts` 退出 0；静态护栏与单测全过） | `通过`（`darwin/arm64`：`electron 45.8.2` / 内置 `node 24.24.0` / `modules 150` / 宿主机 `v26.12.1`；直载 `.ts` 退出 0；静态护栏与单测全过） | `已预留（main/platform/index.ts 含 linux 分支与 TODO(linux)）` | 见下方 T0.1 交接摘要 |
 | T0.2 | `Wave 0.2` | `待开始` | — | `待实测` | `待实测` | `预留接口` | `better-sqlite3` ABI 与 `utilityProcess` 探针（见 `tasks/T0.2.md`） |
 | T0.3 | `Wave 0.2` | `待开始` | — | `待实测` | `待实测` | `N/A` | 工作区 `Session`、三协议与安全护栏探针（见 `tasks/T0.3.md`） |
 | T0.4 | `Wave 0.2` | `待开始` | — | `待实测` | `待实测` | `预留接口` | 本机管道与 Chromium Native Messaging 探针（见 `tasks/T0.4.md`） |
@@ -205,13 +205,13 @@
 | T7.2 | `Wave 7.2` | `待开始` | — | `待实测` | `待实测` | `预留接口` | — |
 | T7.3 | `Wave 7.3` | `待开始` | — | `待实测` | `待实测` | `N/A` | — |
 
-### T0.1 交接摘要（Windows 实测）
+### T0.1 交接摘要（Win + macOS 双平台实测完成）
 
-1. **运行时与锁版**：锁定 `electron@45.8.2`（Windows x64 实测 `electron: 45.8.2`、内置 `node: 24.24.0`、`modules(ABI): 150`、`chrome: 156.0.8078.159`、宿主机 `node: v26.12.1`）；Electron v42+ 移除 `postinstall` 自动下载，已在根 `package.json` 配置 `trustedDependencies: ["electron"]`，并需执行 `bun x install-electron`（网络受限时设 `ELECTRON_MIRROR`）落盘二进制后离线直启。
-2. **主进程 `.ts` 加载定型**：实证 Electron 45.8.2 原生支持 `"main": "./main/index.ts"` 及相对 `.ts` 导入的 Node strip-only 执行（`bun run smoke:electron` 在桌面用户上下文干净退出 `exit 0`，无需 `.mjs` 包装层）。
+1. **运行时与锁版**：锁定 `electron@45.8.2`，Windows x64 与 macOS arm64（macOS 27.2）双平台实测一致（`electron: 45.8.2`、内置 `node: 24.24.0`、`modules(ABI): 150`、`chrome: 156.0.8078.159`、宿主机 `node: v26.12.1`）；Electron v42+ 移除 `postinstall` 自动下载，已在根 `package.json` 配置 `trustedDependencies: ["electron"]`，经 `bun x install-electron`（网络受限时设 `ELECTRON_MIRROR`）落盘对应平台二进制后可离线直启。
+2. **主进程 `.ts` 加载定型**：双平台实证 Electron 45.8.2 原生支持 `"main": "./main/index.ts"` 及相对 `.ts` 导入的 Node strip-only 执行（`bun run smoke:electron` 在 Win + macOS 桌面用户上下文均干净退出 `exit 0`，无需 `.mjs` 包装层，零 macOS 兼容改动）。
 3. **骨架与静态护栏**：落盘 `main/bootstrap.ts`（无隐式全局单例、反序 `dispose()` 与异常回滚，4 项纯单测通过）与 `main/platform/index.ts`（唯一 `process.platform` 收敛入口并预留 `linux` 分支与 `TODO(linux)`）；`oxlint` 四组 `no-restricted-imports` 与 `tsconfig.preload.json` `rootDir` 违规拦截均实测生效后还原。
 4. **工具链衔接边界**：`projects/electron/tsconfig.json` 已挂载根 `tsconfig.json` `references`；`projects/electron/tsconfig.preload.json` 因 `T0.1` 不预建空 `preload/` 目录（空输入触发 TS18003），留待 `T3.2` 新增首个 `preload/*.ts` 时挂入根 `references`；`Wave 0.2` `probes/**` 浏览器夹具采用 `.js`/`.mjs` 且禁止创建 `package.json`。
-5. **门禁回归与待办**：`sync:versions`（0 更新）、`tsc -b projects/electron/tsconfig.json`、`vitest --project electron`（4/4）、变更文件 `oxlint`/`oxfmt --check` 全绿；全仓 `oxlint` 零新增错误、宿主机 `better-sqlite3` 正常且既有核心测试无回归；待 macOS 实测 `bun x install-electron` 与 `bun run smoke:electron` 后标记完成（本卡未执行 `aoci_maintain`）。
+5. **双平台门禁回归与收口**：Win + macOS 均通过 `bun run sync:versions`（0 更新）、`tsc -b projects/electron/tsconfig.json`（全仓 `tsc -b` 仅存既有 `plugins/asmr/web/src/app/router.ts` TS6133）、`vitest --project electron`（4/4）与 T0.1 范围 `oxlint`/`oxfmt --check`；macOS 全仓 `vitest run`（182/194 文件、9429 passed，余 12 文件均为既有 `node:test` 或旧用例失败）及宿主机 `better-sqlite3` 均无回归，T0.1 双平台验收完成，可进入 `Wave 0.2`（本卡未执行 `aoci_maintain`，留至 `T0.5` 统一收口）。
 
 ---
 
