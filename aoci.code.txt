@@ -5,18 +5,18 @@
 .gitignore[FC5M]: F:界定版本控制资产 | R:- | A:Git 忽略规则 | S:生成 Web、工具包和本机 MCP 配置不跟踪；插件模板及终端 scwc 有显式例外
 AGENTS.md[SG8S]: F:约定仓库认知使用、外部依赖边界与约束入口 | R:code:docs/env&limit.txt | A:Agent执行合同 | S:任务先核验AOCI版本再读约束；禁读node_modules源码且仅用文档公开接口；压缩后强制完整重载并仅试一次证明；普通插件不维护根索引，template由根维护；限制文档重建保留
 LICENSE[SG2T]: F:授予使用许可 | R:- | A:MIT许可条款 | S:再分发须保留版权及许可声明
-bun.lock[FV5L]: F:锁定工作区及外部依赖解析 | R:code:package.json,code:projects/shared/package.json | A:lockfileVersion,configVersion,workspaces,packages | S:八个工作区版本与根包同步；default-browser及平台依赖保持锁定解析
+bun.lock[FV5L]: F:锁定工作区及外部依赖解析 | R:code:package.json,code:projects/electron/package.json,code:projects/shared/package.json | A:lockfileVersion,configVersion,workspaces,trustedDependencies,packages | S:九个工作区版本与根包同步；锁定electron@45.8.2与node-gyp并声明trustedDependencies含electron
 oxfmt.config.ts[FQ4T]: F:约束源码格式 | R:code:package.json | A:defineConfig | S:只格式化TS，LF及两空格；忽略构建目录与编辑器配置
-oxlint.config.ts[FQ5S]: F:配置类型感知检查与平台环境 | R:code:package.json | A:defineConfig | S:强制ts/js显式扩展名；浏览器覆盖包含browser-extension与小写webutils
-package.json[FV8S]: F:组织工作区依赖、构建启动与统一产品版本 | R:code:projects/scripts/sync-versions.ts,code:projects/server/scripts/setup.ts,code:projects/browser-extension/scripts/build.ts | A:version,workspaces,scripts,dependencies,engines | S:构建先同步版本；请求版本取根包；全量构建先做类型检查，默认核心发行含终端插件；启动预设显式调用Node，开发Web端口3201，engines不替代发行探针
+oxlint.config.ts[FQ6M]: F:配置类型感知检查、平台环境与桌面架构导入护栏 | R:code:package.json,code:projects/electron/package.json | A:default | S:强制ts/js显式扩展名并禁直导node_modules；禁止shared/server/web/pure导入electron，禁止preload导入../main
+package.json[FV8S]: F:组织工作区依赖、构建启动、桌面冒烟与统一产品版本 | R:code:projects/scripts/sync-versions.ts,code:projects/server/scripts/setup.ts,code:projects/browser-extension/scripts/build.ts,code:projects/electron/package.json | A:version,workspaces,scripts,dependencies,trustedDependencies,engines | S:构建先同步版本；全量构建先做类型检查，默认核心发行含终端插件；trustedDependencies含electron且提供rebuild:electron:sqlite与smoke:electron(:runtime)入口；开发Web端口3201
 tsconfig.app.json[FQ5T]: F:检查浏览器应用源码 | R:code:projects/shared/store/config.ts,code:projects/user-script/src/main.ts,code:projects/web/src/main.ts | A:compilerOptions,include | S:启用旧装饰器和严格无输出检查；显式包含服务端插件全局声明以供SCWC类型使用
-tsconfig.json[FQ5T]: F:聚合工作区类型检查项目 | R:code:tsconfig.app.json,code:tsconfig.serve.json,code:projects/browser-extension/tsconfig.json | A:references | S:根files为空；扩展、Vite插件、终端及插件Web按各自引用边界检查
+tsconfig.json[FQ5T]: F:聚合工作区类型检查项目 | R:code:tsconfig.app.json,code:tsconfig.serve.json,code:projects/browser-extension/tsconfig.json,code:projects/electron/tsconfig.json | A:references | S:根files为空；扩展、Electron主进程、Vite插件、终端及插件Web按各自引用边界检查
 tsconfig.node.json[FQ4T]: F:检查Node构建配置、版本同步和Web开发脚本 | R:code:tsconfig.json,code:projects/scripts/sync-versions.ts,code:projects/web/scripts/dev.ts | A:compilerOptions,include | S:同步脚本及其Node测试纳入检查；严格无输出并限定可擦除TS语法，采用bundler解析
 tsconfig.plugin-web.json[FQ5T]: F:检查插件前端源码 | R:code:projects/webutils/lib.d.ts,code:projects/server/plugin/sdk/modules.d.ts | A:compilerOptions,include | S:插件Web单独按DOM及旧装饰器检查，加入全局SDK和SCWC声明
 tsconfig.serve.json[FQ5T]: F:检查核心Node源码 | R:code:tsconfig.json | A:compilerOptions,include,exclude | S:包含整个server的TS而只排除插件Web；允许JS和DOM类型但不输出
 tsconfig.terminal.json[FQ5T]: F:检查独立终端源码 | R:code:tsconfig.serve.json | A:extends,include,exclude | S:继承核心规则但清空exclude，纳入终端及插件全局声明以支持共享SDK类型
 vite-env.d.ts[FV3T]: F:提供Vite资源导入类型 | R:- | A:vite/client类型引用 | S:-
-vitest.config.ts[FQ5T]: F:聚合仓库测试项目 | R:code:projects/shared/vite.config.ts,code:projects/browser-extension/vite.config.ts | A:test.projects | S:注册server、用户脚本、Web、terminal、shared和浏览器扩展；webutils未加入根聚合
+vitest.config.ts[FQ5T]: F:聚合仓库测试项目 | R:code:projects/shared/vite.config.ts,code:projects/browser-extension/vite.config.ts,code:projects/electron/vitest.config.ts | A:test.projects | S:注册server、用户脚本、Web、terminal、shared、浏览器扩展和electron；webutils未加入根聚合
 
 ===/Users/xunji/Documents/Develop/selectively-crawl-web-content/.github/workflows/===
 build-core-releases.yml[OV6T]: F:构建三系统发行包 | R:code:package.json | A:workflow_dispatch | S:每个原生Runner同时产出两种Node发行ZIP，上传须保留隐藏文件
@@ -1626,4 +1626,27 @@ tree-demo.json[PD5T]: F:保存模板动态树的演示节点、顺序与已接�
 
 ===/Users/xunji/Documents/Develop/selectively-crawl-web-content/projects/server/public/lib/===
 scwcutils.iife.mx6wr5hy.js[LU7S]: F:向插件页面交付工作台桥接、独立页面SDK和共享通知 | R:code:projects/webutils/lib/index.ts,code:projects/webutils/lib/workbench.ts,code:projects/webutils/vite.config.ts | A:scwcutils,ready,fetch,resource,websocket,Notify | S:嵌入页以消息端口建联并按需订阅核心配置；独立页自行初始化；WebSocket须先等待ready，通知优先使用文档宿主
+
+===/Users/xunji/Documents/Develop/selectively-crawl-web-content/projects/electron/build/===
+rebuild-better-sqlite3.test.ts[TV4T]: F:单元测试better-sqlite3隔离源码过滤与跨平台二进制解析 | R:code:projects/electron/build/rebuild-better-sqlite3.ts,code:projects/electron/main/platform/index.ts | A:describe | S:断言排除build/prebuilds/node_modules并覆盖win32/darwin/linux与非法平台异常
+rebuild-better-sqlite3.ts[OV6M]: F:在临时目录隔离重编Electron ABI的better-sqlite3原生绑定并核验宿主机无篡改 | R:code:projects/electron/main/platform/index.ts,code:projects/electron/package.json | A:buildIsolatedBetterSqlite3ForElectron,captureHostSqliteAbiSnapshot,resolveElectronVersionFromPackageJson,shouldCopyBetterSqlite3SourceEntry,resolveNodeGypBinary,resolveElectronBinary | S:复制源码必须排除build/prebuilds/node_modules并通过NODE_PATH暴露工作区node-addon-api，否则预编译包会导致node-gyp空跑；重编前后校验根node_modules/*.node清单SHA-256不变
+
+===/Users/xunji/Documents/Develop/selectively-crawl-web-content/projects/electron/build/smoke/===
+electron-runtime-smoke.ts[TQ5M]: F:在Electron主进程内验证隔离SQLite WAL读写与utilityProcess直接TS运行和克隆 | R:code:projects/electron/build/smoke/utility-worker.ts,code:projects/electron/main/platform/index.ts | A:ElectronRuntimeSmokeReport | S:通过nativeBinding校验WAL事务回滚与64KiB BLOB，并经utilityProcess.fork直载.ts与1.5MiB Uint8Array往返SHA-256校验；通过起止标记向stdout输出JSON报告
+run.ts[TQ5S]: F:编排桌面最小壳启动、better-sqlite3隔离重编与Electron运行时冒烟回归 | R:code:projects/electron/build/rebuild-better-sqlite3.ts,code:projects/electron/build/smoke/electron-runtime-smoke.ts,code:projects/electron/main/index.ts,code:projects/electron/package.json | A:main | S:顺序执行最小壳--smoke、宿主机SQLite前后快照、临时目录隔离重编与运行时冒烟，断言宿主机node_modules零改动；支持--rebuild强制重编
+utility-worker.ts[TQ4S]: F:作为utilityProcess.fork直载TS工作进程验证虚拟SDK注册钩子与二进制回显 | R:code:projects/electron/build/smoke/electron-runtime-smoke.ts | A:parentPort.message | S:仅由utilityProcess.fork拉起；须纯可擦除TS并用registerHooks注册scwc:smoke-sdk
+
+===/Users/xunji/Documents/Develop/selectively-crawl-web-content/projects/electron/main/===
+bootstrap.test.ts[TQ4S]: F:单元测试桌面组合根反序销毁、异常回滚与平台适配器Linux预留边界 | R:code:projects/electron/main/bootstrap.ts,code:projects/electron/main/platform/index.ts | A:describe | S:验证LIFO幂等销毁、单钩子失败不中断清理、初始化异常回滚与跨平台/Linux预留行为
+bootstrap.ts[AR7S]: F:实现Electron主进程组合根生命周期管理与严格反序资源销毁 | R:code:projects/electron/main/index.ts | A:createBootstrapLifecycle,runBootstrap,BootstrapError,BootstrapLifecycle,DisposeReport | S:禁止模块顶层隐式全局单例；销毁按注册逆序幂等执行且单项失败不阻断其余清理，setup抛错自动反序回滚并封装结构化BootstrapError
+index.ts[EG6T]: F:Electron主进程最小壳启动入口与运行时自检输出 | R:code:projects/electron/main/bootstrap.ts,code:projects/electron/main/platform/index.ts | A:startMinimalShell | S:由Electron原生strip-only直载.ts执行；仅使用可擦除TS语法，就绪后向stdout输出版本与平台JSON并经runBootstrap反序销毁后app.quit
+
+===/Users/xunji/Documents/Develop/selectively-crawl-web-content/projects/electron/main/platform/===
+index.ts[IR7T]: F:收敛桌面平台判定、运行时支持状态与Linux未实现结构化错误 | R:code:projects/electron/main/index.ts,code:projects/electron/build/rebuild-better-sqlite3.ts | A:resolveDesktopPlatform,getPlatformRuntimeInfo,createLinuxNotImplementedError,DesktopPlatformError,DesktopPlatform | S:全仓桌面代码唯一允许读取process.platform的入口；仅启用win32/darwin，linux分支保留类型签名、TODO(linux)与显式错误，不实现Linux逻辑
+
+===/Users/xunji/Documents/Develop/selectively-crawl-web-content/projects/electron/===
+package.json[FV6T]: F:声明@scwc/electron桌面宿主工作区元信息、锁定依赖与冒烟/重编脚本 | R:code:projects/electron/main/index.ts,code:projects/electron/build/rebuild-better-sqlite3.ts,code:projects/electron/build/smoke/run.ts,code:projects/scripts/sync-versions.ts | A:name,version,main,scripts,devDependencies | S:版本号随根包同步；锁定electron 45.8.2并声明node-gyp，main直指./main/index.ts，build先执行版本同步脚本
+tsconfig.json[FQ5T]: F:定义Electron主进程、构建与单测TypeScript编译检查边界 | R:code:tsconfig.json,code:projects/electron/main/index.ts,code:projects/electron/build/rebuild-better-sqlite3.ts | A:compilerOptions,include,exclude | S:启用strict、verbatimModuleSyntax与erasableSyntaxOnly保障Node strip-only直载，并排除preload/**以隔离上下文
+tsconfig.preload.json[FQ5T]: F:定义Electron预加载脚本独立DOM编译边界与rootDir隔离约束 | R:code:projects/electron/tsconfig.json,code:oxlint.config.ts | A:compilerOptions,include | S:限定rootDir为./preload防误引主进程；因preload/暂为空尚未挂入根references，且sandbox:true运行期须编译为CJS JS
+vitest.config.ts[FQ4T]: F:配置Electron工作区Node环境Vitest纯单测范围 | R:code:vitest.config.ts,code:projects/electron/main/bootstrap.test.ts,code:projects/electron/build/rebuild-better-sqlite3.test.ts | A:default | S:仅运行main/**/*.test.ts与build/**/*.test.ts，脱离Electron壳秒级执行
 

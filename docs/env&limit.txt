@@ -24,3 +24,11 @@ Safari扩展转换与签名|Xcode容器应用转换、签名和Safari真机验�
 Windows默认浏览器检测沙箱|沙箱用户没有桌面用户的HTTP默认浏览器关联，需在桌面用户上下文读取。
 工作台HTTP/IPC集成测试沙箱|真实插件子进程退出清理可能超时，需在桌面用户上下文验证。
 桌面迁移跨平台验证|所有需验证项须进行Windows与macOS跨平台实验验证；Linux不进行实验，仅预留接口与注释暂不实现。
+Electron二进制安装|Electron v42+无postinstall自动下载，安装依赖后需单独执行install-electron获取二进制。
+Electron沙箱预加载|sandbox:true下仅支持CommonJS格式JS，不直接支持ESM(.mjs)或原始TS。
+Electron自定义协议|自定义协议间fetch不自动附带Origin且不发OPTIONS预检，非HTTP自定义协议忽略document.cookie写入，Node的URL.origin返回字面量"null"。
+Electron子帧拦截与销毁|webContents不触发render-frame-deleted；严格frame-src的CSP拦截早于will-frame-navigate。
+Windows进程树终止|taskkill /T /F无法终止中间父进程已退出的孤儿孙进程。
+Windows本机IPC|Node net Named Pipe默认暴露Everyone与ANONYMOUS LOGON读权限且不支持PIPE_REJECT_REMOTE_CLIENTS；Node net不支持Windows AF_UNIX。
+macOS UDS路径|sockaddr_un.sun_path硬上限104字节（不含NUL最多103 UTF-8字节）。
+Chromium Native Messaging|宿主至扩展单消息上限1 MiB，清单path不支持命令行参数；启用Electron Fuse RunAsNode=false后不可复用Electron充当Node桥接。

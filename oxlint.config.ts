@@ -198,19 +198,9 @@ export default defineConfig({
         'projects/server/scripts/**/*.ts',
         'projects/electron/main/**/*.ts',
         'projects/electron/build/**/*.ts',
-        'projects/electron/probes/**/*.ts',
         'projects/electron/vitest.config.ts',
       ],
       env: {
-        node: true,
-        es2026: true,
-      },
-    },
-    {
-      // Wave 0.2 probes: browser page/extension fixtures use `.js`/`.mjs` without modifying root configs.
-      files: ['projects/electron/probes/**/*.{js,mjs}'],
-      env: {
-        browser: true,
         node: true,
         es2026: true,
       },

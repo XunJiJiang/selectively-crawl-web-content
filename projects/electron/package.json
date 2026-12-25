@@ -7,10 +7,13 @@
   "main": "./main/index.ts",
   "scripts": {
     "build": "node ../scripts/sync-versions.ts && tsc -b",
+    "rebuild:sqlite": "node build/rebuild-better-sqlite3.ts",
     "smoke": "electron . --smoke",
+    "smoke:runtime": "node build/smoke/run.ts",
     "test": "vitest run"
   },
   "devDependencies": {
-    "electron": "45.8.2"
+    "electron": "45.8.2",
+    "node-gyp": "^12.3.0"
   }
 }

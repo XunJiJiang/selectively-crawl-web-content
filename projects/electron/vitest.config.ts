@@ -5,6 +5,6 @@ export default defineConfig({
     name: 'electron',
     environment: 'node',
     include: ['main/**/*.test.ts', 'build/**/*.test.ts'],
-    exclude: ['probes/**', 'node_modules/**', 'dist/**', 'out/**', 'release/**'],
+    exclude: ['node_modules/**', 'dist/**', 'out/**', 'release/**'],
   },
 });
