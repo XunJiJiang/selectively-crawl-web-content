@@ -51,6 +51,23 @@ export const PLUGIN_CSP = [
   "connect-src 'self' scwc-asset: data: blob:",
 ].join('; ');
 
+// Comparison CSP used only on `/nested-guard-test` probe route so Chromium does not
+// pre-abort nested subframe navigation via CSP before `frame-guard.ts` runs.
+export const PLUGIN_CSP_NESTED_FRAME_TEST = [
+  "default-src 'self' scwc-asset:",
+  'frame-ancestors scwc-app://workbench',
+  'frame-src scwc-plugin: https: http:',
+  "object-src 'none'",
+  "base-uri 'self'",
+  "script-src 'self' scwc-asset: 'wasm-unsafe-eval'",
+  "worker-src 'self' blob:",
+  "style-src 'self' scwc-asset: 'unsafe-inline'",
+  "img-src 'self' scwc-asset: data: blob: https:",
+  "media-src 'self' scwc-asset: data: blob: https:",
+  "font-src 'self' scwc-asset: data:",
+  "connect-src 'self' scwc-asset: data: blob:",
+].join('; ');
+
 // Minimal valid WebAssembly module exporting add(i32, i32) -> i32
 export const MINIMAL_ADD_WASM_BYTES = new Uint8Array([
   0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x07, 0x01, 0x60, 0x02, 0x7f, 0x7f, 0x01,
@@ -209,16 +226,22 @@ export function mountWorkspaceProtocols(
     { urls: ['scwc-asset://*/*'] },
     (details, callback) => {
       const rawOrigin = readHeaderCaseInsensitive(details.requestHeaders, 'origin');
+      let hasLiveFrame = false;
       let frameOrigin: string | null = null;
       try {
         if (details.frame && !details.frame.isDestroyed()) {
+          hasLiveFrame = true;
           frameOrigin = parseUrlOrigin(details.frame.url);
         }
       } catch {
+        hasLiveFrame = false;
         frameOrigin = null;
       }
 
-      const callerOrigin = frameOrigin ?? rawOrigin ?? parseUrlOrigin(details.referrer);
+      // When a live browser frame initiated the request, its browser-process URL origin is
+      // authoritative: opaque/srcdoc/data/about:blank frames MUST fail closed and never inherit
+      // `details.referrer`. Only non-frame contexts fall back to `rawOrigin`.
+      const callerOrigin = hasLiveFrame ? frameOrigin : rawOrigin;
       const parsedUrl = new URL(details.url);
       const reqMethod = readHeaderCaseInsensitive(
         details.requestHeaders,
@@ -395,7 +418,17 @@ export function mountWorkspaceProtocols(
     }
 
     if (method !== 'GET' && method !== 'HEAD') {
-      return recordAndReturn(new Response('Method Not Allowed', { status: 405 }));
+      return recordAndReturn(
+        new Response('Method Not Allowed', {
+          status: 405,
+          headers: {
+            'Content-Type': 'text/plain; charset=utf-8',
+            Allow: 'GET, HEAD, OPTIONS',
+            Vary: 'Origin',
+            'Cache-Control': 'no-store',
+          },
+        }),
+      );
     }
 
     const baseHeaders: Record<string, string> = {
@@ -520,11 +553,23 @@ export function mountWorkspaceProtocols(
       });
     }
 
+    if (url.pathname === '/nested-guard-test') {
+      return new Response(readFixtureText('plugin-page.html'), {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Security-Policy': PLUGIN_CSP_NESTED_FRAME_TEST,
+          'Cache-Control': 'no-store',
+        },
+      });
+    }
+
     if (url.pathname === '/plugin-page.mjs') {
       return new Response(readFixtureText('plugin-page.mjs'), {
         status: 200,
         headers: {
           'Content-Type': 'text/javascript; charset=utf-8',
+          'Content-Security-Policy': 'frame-ancestors scwc-app://workbench',
           'Cache-Control': 'no-store',
         },
       });
@@ -536,6 +581,7 @@ export function mountWorkspaceProtocols(
         status: 302,
         headers: {
           Location: 'https://example.com/from-plugin-redirect',
+          'Content-Security-Policy': 'frame-ancestors scwc-app://workbench',
           'Cache-Control': 'no-store',
         },
       });
@@ -546,6 +592,7 @@ export function mountWorkspaceProtocols(
         status: 302,
         headers: {
           Location: `scwc-plugin://${PLUGIN_HOST_B}/`,
+          'Content-Security-Policy': 'frame-ancestors scwc-app://workbench',
           'Cache-Control': 'no-store',
         },
       });
@@ -597,6 +644,7 @@ export function mountWorkspaceProtocols(
           status: 206,
           headers: {
             'Content-Type': 'application/octet-stream',
+            'Content-Security-Policy': 'frame-ancestors scwc-app://workbench',
             'Accept-Ranges': 'bytes',
             'Content-Range': `bytes ${String(parsed.start)}-${String(parsed.end)}/${String(totalSize)}`,
             'Content-Length': String(chunkLength),
@@ -612,6 +660,7 @@ export function mountWorkspaceProtocols(
         status: 200,
         headers: {
           'Content-Type': 'application/octet-stream',
+          'Content-Security-Policy': 'frame-ancestors scwc-app://workbench',
           'Accept-Ranges': 'bytes',
           'Content-Length': String(totalSize),
           'Cache-Control': 'no-store',

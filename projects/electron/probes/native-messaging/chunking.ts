@@ -30,6 +30,15 @@ export interface ChunkMessageResult {
   readonly frames: readonly unknown[];
 }
 
+function hasChunkEnvelopeMarker(value: unknown): boolean {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    '__scwcChunk' in value &&
+    (value as Record<string, unknown>).__scwcChunk === true
+  );
+}
+
 export function isChunkFrame(value: unknown): value is ChunkFrame {
   if (typeof value !== 'object' || value === null) {
     return false;
@@ -83,7 +92,7 @@ export function chunkMessageForHostToExtension(
   }
 
   const serialized = Buffer.from(jsonText, 'utf8');
-  if (serialized.byteLength < thresholdBytes) {
+  if (serialized.byteLength < thresholdBytes && !hasChunkEnvelopeMarker(message)) {
     return {
       wasChunked: false,
       originalBytes: serialized.byteLength,
@@ -192,6 +201,7 @@ export function createChunkReassembler(options: ChunkReassemblerOptions = {}): C
   const ttlMs = options.ttlMs ?? 30_000;
   const strictOrder = options.strictOrder ?? false;
   const now = options.now ?? (() => Date.now());
+  const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
 
   const pending = new Map<string, PendingAssembly>();
   let bufferedBytes = 0;
@@ -279,9 +289,15 @@ export function createChunkReassembler(options: ChunkReassemblerOptions = {}): C
       }
 
       const decoded = decodeBase64Strict(data);
-      if (decoded === null) {
+      if (decoded === null || decoded.byteLength === 0) {
         dropAssembly(chunkId);
-        return chunkError('Chunk payload is not valid base64.', { index, total }, chunkId);
+        return chunkError(
+          decoded === null
+            ? 'Chunk payload is not valid base64.'
+            : 'Chunk payload cannot be empty.',
+          { index, total },
+          chunkId,
+        );
       }
 
       let assembly = pending.get(chunkId);
@@ -375,7 +391,8 @@ export function createChunkReassembler(options: ChunkReassemblerOptions = {}): C
 
       const combined = Buffer.concat(buffers);
       try {
-        const parsed = JSON.parse(combined.toString('utf8')) as unknown;
+        const text = utf8Decoder.decode(combined);
+        const parsed = JSON.parse(text) as unknown;
         return {
           kind: 'message',
           message: parsed,
@@ -385,7 +402,7 @@ export function createChunkReassembler(options: ChunkReassemblerOptions = {}): C
         };
       } catch (error) {
         return chunkError(
-          'Reassembled chunk payload is not valid JSON.',
+          'Reassembled chunk payload is not valid UTF-8 JSON.',
           { totalBytes, cause: error instanceof Error ? error.message : String(error) },
           chunkId,
         );

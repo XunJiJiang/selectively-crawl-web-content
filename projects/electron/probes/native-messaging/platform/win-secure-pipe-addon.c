@@ -253,6 +253,8 @@ static DWORD WINAPI client_writer_thread(LPVOID param) {
             }
           } else {
             CancelIoEx(slot->pipe_handle, &ov);
+            DWORD cancelled_written = 0;
+            GetOverlappedResult(slot->pipe_handle, &ov, &cancelled_written, TRUE);
             write_ok = FALSE;
             break;
           }
@@ -310,6 +312,8 @@ static DWORD WINAPI client_reader_thread(LPVOID param) {
             }
           } else {
             CancelIoEx(slot->pipe_handle, &ov);
+            DWORD cancelled_read = 0;
+            GetOverlappedResult(slot->pipe_handle, &ov, &cancelled_read, TRUE);
             break;
           }
         } else {
@@ -408,6 +412,8 @@ static DWORD WINAPI accept_loop_thread(LPVOID param) {
           connected = GetOverlappedResult(pending_pipe, &ov, &dummy, FALSE);
         } else {
           CancelIoEx(pending_pipe, &ov);
+          DWORD cancelled_dummy = 0;
+          GetOverlappedResult(pending_pipe, &ov, &cancelled_dummy, TRUE);
           CloseHandle(pending_pipe);
           pending_pipe = INVALID_HANDLE_VALUE;
           break;
@@ -437,6 +443,12 @@ static DWORD WINAPI accept_loop_thread(LPVOID param) {
     InitializeCriticalSection(&slot->write_lock);
     slot->write_lock_init = TRUE;
     slot->write_wake_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (slot->write_wake_event == NULL) {
+      DisconnectNamedPipe(client_pipe);
+      CloseHandle(client_pipe);
+      destroy_reapable_slot(slot);
+      continue;
+    }
     slot->pipe_handle = client_pipe;
     slot->server = srv;
 
@@ -459,7 +471,7 @@ static DWORD WINAPI accept_loop_thread(LPVOID param) {
     }
     LeaveCriticalSection(&srv->lock);
 
-    if (!registered || slot->write_wake_event == NULL) {
+    if (!registered) {
       DisconnectNamedPipe(client_pipe);
       CloseHandle(client_pipe);
       destroy_reapable_slot(slot);
@@ -472,9 +484,20 @@ static DWORD WINAPI accept_loop_thread(LPVOID param) {
     if (slot->writer_thread == NULL || slot->reader_thread == NULL) {
       InterlockedExchange(&slot->closed, 1);
       SetEvent(slot->write_wake_event);
-      DisconnectNamedPipe(client_pipe);
-      CloseHandle(client_pipe);
-      slot->pipe_handle = INVALID_HANDLE_VALUE;
+      CancelIoEx(client_pipe, NULL);
+      if (slot->writer_thread != NULL) {
+        WaitForSingleObject(slot->writer_thread, 2000);
+      }
+      if (slot->reader_thread != NULL) {
+        WaitForSingleObject(slot->reader_thread, 2000);
+      }
+      EnterCriticalSection(&slot->write_lock);
+      if (slot->pipe_handle != INVALID_HANDLE_VALUE) {
+        DisconnectNamedPipe(slot->pipe_handle);
+        CloseHandle(slot->pipe_handle);
+        slot->pipe_handle = INVALID_HANDLE_VALUE;
+      }
+      LeaveCriticalSection(&slot->write_lock);
       post_event(srv, EVT_CLOSE, slot->conn_id, NULL, 0);
     }
   }

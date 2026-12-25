@@ -4,45 +4,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { getProbePlatform } from './platform/index.ts';
-import { runWindowsIpcComparison } from './platform/win-ipc-compare.ts';
-import { compileWindowsNativeBridge } from './register.ts';
+import { getProbePlatform, resolveElectronBinaryCandidates } from './platform/index.ts';
+import { prepareAutoProbePlatformArtifacts } from './platform/bridge-launcher.ts';
 
 const execFileAsync = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const electronProjectDir = path.resolve(here, '..', '..');
 
 async function resolveElectronBinary(): Promise<string> {
-  const platform = getProbePlatform();
   const repoRoot = path.resolve(electronProjectDir, '..', '..');
-  const candidates =
-    platform === 'win32'
-      ? [
-          path.join(repoRoot, 'node_modules', 'electron', 'dist', 'electron.exe'),
-          path.join(electronProjectDir, 'node_modules', 'electron', 'dist', 'electron.exe'),
-        ]
-      : [
-          path.join(
-            repoRoot,
-            'node_modules',
-            'electron',
-            'dist',
-            'Electron.app',
-            'Contents',
-            'MacOS',
-            'Electron',
-          ),
-          path.join(
-            electronProjectDir,
-            'node_modules',
-            'electron',
-            'dist',
-            'Electron.app',
-            'Contents',
-            'MacOS',
-            'Electron',
-          ),
-        ];
+  const candidates = resolveElectronBinaryCandidates(repoRoot, electronProjectDir);
 
   for (const candidate of candidates) {
     try {
@@ -62,15 +33,8 @@ async function main(): Promise<void> {
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'scwc-nm-probe-run-'));
 
   try {
-    let winIpcComparison: unknown = null;
-    let nativeBridgeBuild: { exePath: string; sizeBytes: number; compileMs: number } | null = null;
-
-    if (platform === 'win32') {
-      winIpcComparison = await runWindowsIpcComparison();
-      nativeBridgeBuild = await compileWindowsNativeBridge(
-        path.join(tempDir, 'scwc-probe-bridge.exe'),
-      );
-    }
+    const { winIpcComparison, nativeBridgeBuild } =
+      await prepareAutoProbePlatformArtifacts(tempDir);
 
     const resultFile = path.join(tempDir, 'electron-probe-result.json');
     const electronArgs = [

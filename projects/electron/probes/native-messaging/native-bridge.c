@@ -3,6 +3,7 @@
 #define WIN32_LEAN_AND_MEAN
 
 #include <windows.h>
+#include <aclapi.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,6 +17,9 @@ static const char APP_NOT_RUNNING_JSON[] =
 
 static const char IPC_DISCONNECTED_JSON[] =
   "{\"type\":\"bridge_error\",\"status\":\"error\",\"error\":{\"code\":\"IPC_DISCONNECTED\",\"message\":\"SCWC desktop IPC host disconnected.\"}}";
+
+static const char INVALID_FRAME_JSON[] =
+  "{\"type\":\"bridge_error\",\"status\":\"error\",\"error\":{\"code\":\"INVALID_FRAME\",\"message\":\"Host-to-extension frame declared zero length.\"}}";
 
 static const char FRAME_TOO_LARGE_JSON[] =
   "{\"type\":\"bridge_error\",\"status\":\"error\",\"error\":{\"code\":\"FRAME_TOO_LARGE\",\"message\":\"Host-to-extension frame exceeded 1 MiB Native Messaging limit.\"}}";
@@ -178,18 +182,74 @@ static BOOL resolve_pipe_name(wchar_t* out_pipe, size_t max_chars) {
   return wlen > 1;
 }
 
+static BOOL verify_pipe_owned_by_current_user(HANDLE pipe_handle) {
+  HANDLE token = NULL;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+    return FALSE;
+  }
+
+  DWORD needed = 0;
+  GetTokenInformation(token, TokenUser, NULL, 0, &needed);
+  if (needed == 0) {
+    CloseHandle(token);
+    return FALSE;
+  }
+
+  TOKEN_USER* user = (TOKEN_USER*)malloc(needed);
+  if (user == NULL) {
+    CloseHandle(token);
+    return FALSE;
+  }
+
+  BOOL ok = GetTokenInformation(token, TokenUser, user, needed, &needed);
+  CloseHandle(token);
+  if (!ok || user->User.Sid == NULL) {
+    free(user);
+    return FALSE;
+  }
+
+  PSID owner_sid = NULL;
+  PSECURITY_DESCRIPTOR sd = NULL;
+  DWORD sec_err = GetSecurityInfo(
+    pipe_handle,
+    SE_KERNEL_OBJECT,
+    OWNER_SECURITY_INFORMATION,
+    &owner_sid,
+    NULL,
+    NULL,
+    NULL,
+    &sd
+  );
+  if (sec_err != ERROR_SUCCESS || owner_sid == NULL || sd == NULL) {
+    if (sd != NULL) {
+      LocalFree(sd);
+    }
+    free(user);
+    return FALSE;
+  }
+
+  BOOL matched = EqualSid(owner_sid, user->User.Sid);
+  LocalFree(sd);
+  free(user);
+  return matched;
+}
+
 static HANDLE connect_to_pipe(const wchar_t* pipe_name) {
   for (int attempt = 0; attempt < 3; ++attempt) {
     HANDLE h = CreateFileW(
       pipe_name,
-      GENERIC_READ | GENERIC_WRITE,
+      GENERIC_READ | GENERIC_WRITE | READ_CONTROL,
       0,
       NULL,
       OPEN_EXISTING,
-      FILE_FLAG_OVERLAPPED,
+      FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS,
       NULL
     );
     if (h != INVALID_HANDLE_VALUE) {
+      if (!verify_pipe_owned_by_current_user(h)) {
+        CloseHandle(h);
+        return INVALID_HANDLE_VALUE;
+      }
       return h;
     }
     DWORD err = GetLastError();
@@ -219,7 +279,11 @@ static DWORD WINAPI pipe_to_stdout_thread(LPVOID param) {
       ((uint32_t)header[1] << 8) |
       ((uint32_t)header[2] << 16) |
       ((uint32_t)header[3] << 24);
-    if (frame_len == 0 || frame_len >= MAX_HOST_TO_EXT_BYTES) {
+    if (frame_len == 0) {
+      write_native_frame(ctx->h_stdout, &ctx->stdout_lock, INVALID_FRAME_JSON);
+      break;
+    }
+    if (frame_len >= MAX_HOST_TO_EXT_BYTES) {
       write_native_frame(ctx->h_stdout, &ctx->stdout_lock, FRAME_TOO_LARGE_JSON);
       break;
     }
@@ -327,18 +391,52 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 
   HANDLE t_in = CreateThread(NULL, 0, stdin_to_pipe_thread, &ctx, 0, NULL);
   HANDLE t_out = CreateThread(NULL, 0, pipe_to_stdout_thread, &ctx, 0, NULL);
+  if (t_in == NULL || t_out == NULL) {
+    InterlockedExchange(&ctx.stop_flag, 1);
+    CancelIoEx(ctx.pipe_handle, NULL);
+    if (t_out != NULL) {
+      WaitForSingleObject(t_out, 2000);
+      CloseHandle(t_out);
+    }
+    if (t_in != NULL) {
+      CancelSynchronousIo(t_in);
+      WaitForSingleObject(t_in, 500);
+      CloseHandle(t_in);
+    }
+    CloseHandle(ctx.pipe_handle);
+    DeleteCriticalSection(&ctx.stdout_lock);
+    ExitProcess(1);
+  }
 
   HANDLE threads[2] = { t_in, t_out };
-  WaitForMultipleObjects(2, threads, FALSE, INFINITE);
+  DWORD waited = WaitForMultipleObjects(2, threads, FALSE, INFINITE);
 
   InterlockedExchange(&ctx.stop_flag, 1);
   if (ctx.pipe_handle != INVALID_HANDLE_VALUE) {
     CancelIoEx(ctx.pipe_handle, NULL);
+  }
+
+  if (waited == WAIT_OBJECT_0) {
+    // stdin_to_pipe_thread exited first: wait for pipe_to_stdout_thread to finish any in-flight
+    // stdout write and release stdout_lock before closing handles or exiting.
+    WaitForSingleObject(t_out, 2000);
+  } else {
+    // pipe_to_stdout_thread exited first: wake stdin_to_pipe_thread cleanly.
+    CancelSynchronousIo(t_in);
+    WaitForSingleObject(t_in, 500);
+  }
+
+  BOOL out_finished = (WaitForSingleObject(t_out, 0) == WAIT_OBJECT_0);
+  if (ctx.pipe_handle != INVALID_HANDLE_VALUE) {
     CloseHandle(ctx.pipe_handle);
     ctx.pipe_handle = INVALID_HANDLE_VALUE;
   }
+  CloseHandle(t_in);
+  CloseHandle(t_out);
 
   FlushFileBuffers(h_stdout);
-  DeleteCriticalSection(&ctx.stdout_lock);
+  if (out_finished) {
+    DeleteCriticalSection(&ctx.stdout_lock);
+  }
   ExitProcess(0);
 }

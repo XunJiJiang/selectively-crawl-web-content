@@ -1,18 +1,38 @@
 import { createHash } from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { PassThrough } from 'node:stream';
+import net from 'node:net';
 import { describe, expect, it } from 'vitest';
+import { runBridgeSession } from './bridge-core.ts';
 import {
   chunkMessageForHostToExtension,
   createChunkReassembler,
   isChunkFrame,
   type ChunkFrame,
 } from './chunking.ts';
+import { createBrowserChunkReassembler } from './extension/chunk-reassembler.js';
 import {
   MACOS_SUN_PATH_MAX_UTF8_BYTES,
+  escapePosixSingleQuoted,
+  getProbePlatform,
+  resolveElectronBinaryCandidates,
   resolveIpcEndpointPlan,
   resolveNativeMessagingTargets,
+  resolveProbeRuntimeDir,
   validateSunPathLength,
 } from './platform/index.ts';
-import { deriveChromiumExtensionIdFromKeyBase64 } from './platform/manifest-registry.ts';
+import {
+  prepareAutoProbePlatformArtifacts,
+  prepareProbeBridgeLauncher,
+} from './platform/bridge-launcher.ts';
+import {
+  cleanupProbeNativeHost,
+  deriveChromiumExtensionIdFromKeyBase64,
+  registerProbeNativeHost,
+  verifyProbeNativeHostClean,
+} from './platform/manifest-registry.ts';
 import {
   DEFAULT_CHUNK_THRESHOLD_BYTES,
   NATIVE_MESSAGING_MAX_HOST_TO_EXT_BYTES,
@@ -279,6 +299,169 @@ describe('Transparent >1 MiB chunking & reassembly boundaries', () => {
     expect(budgetErr.kind).toBe('error');
     expect(rBudget.getStats()).toEqual({ activeMessages: 0, bufferedBytes: 0 });
   });
+
+  it('preserves full transparency for <768 KiB business payloads containing __scwcChunk marker', () => {
+    const bizPayload = {
+      __scwcChunk: true,
+      v: 1,
+      chunkId: 'user-owned-field',
+      index: 0,
+      total: 2,
+      encoding: 'base64',
+      data: 'YWJj',
+    };
+    const chunked = chunkMessageForHostToExtension(bizPayload);
+    expect(chunked.wasChunked).toBe(true);
+    expect(chunked.frames).toHaveLength(1);
+
+    const nodeRes = createChunkReassembler().feed(chunked.frames[0]);
+    expect(nodeRes.kind).toBe('message');
+    if (nodeRes.kind === 'message') {
+      expect(nodeRes.message).toEqual(bizPayload);
+    }
+
+    const browserRes = createBrowserChunkReassembler().feed(chunked.frames[0]);
+    expect(browserRes.kind).toBe('message');
+    if (browserRes.kind === 'message') {
+      expect(browserRes.message).toEqual(bizPayload);
+    }
+  });
+
+  it('rejects invalid UTF-8 and empty chunk payloads in both Node and browser extension reassemblers', () => {
+    const invalidUtf8Frame: ChunkFrame = {
+      __scwcChunk: true,
+      v: 1,
+      chunkId: 'cid-bad-utf8',
+      index: 0,
+      total: 1,
+      encoding: 'base64',
+      data: Buffer.from([0x22, 0xff, 0xfe, 0x22]).toString('base64'),
+    };
+    expect(createChunkReassembler().feed(invalidUtf8Frame).kind).toBe('error');
+    expect(createBrowserChunkReassembler().feed(invalidUtf8Frame).kind).toBe('error');
+
+    const emptyChunkFrame: ChunkFrame = {
+      __scwcChunk: true,
+      v: 1,
+      chunkId: 'cid-empty',
+      index: 0,
+      total: 2,
+      encoding: 'base64',
+      data: '',
+    };
+    expect(createChunkReassembler().feed(emptyChunkFrame).kind).toBe('error');
+    expect(createBrowserChunkReassembler().feed(emptyChunkFrame).kind).toBe('error');
+  });
+
+  it('enforces maxConcurrentMessages, TTL, strictOrder, and malformed envelope checks in extension reassembler', () => {
+    let fakeTime = 1000;
+    const browserReassembler = createBrowserChunkReassembler({
+      maxConcurrentMessages: 2,
+      ttlMs: 5000,
+      now: () => fakeTime,
+    });
+
+    // Malformed __scwcChunk envelope rejected instead of passed through
+    const malformed = browserReassembler.feed({ __scwcChunk: true, v: 99, chunkId: 'bad' });
+    expect(malformed.kind).toBe('error');
+
+    const makePartial = (chunkId: string): ChunkFrame => ({
+      __scwcChunk: true,
+      v: 1,
+      chunkId,
+      index: 0,
+      total: 2,
+      encoding: 'base64',
+      data: Buffer.from('{"a":', 'utf8').toString('base64'),
+    });
+
+    expect(browserReassembler.feed(makePartial('c1')).kind).toBe('pending');
+    expect(browserReassembler.feed(makePartial('c2')).kind).toBe('pending');
+    expect(browserReassembler.feed(makePartial('c3')).kind).toBe('error');
+    expect(browserReassembler.getStats().activeMessages).toBe(2);
+
+    fakeTime += 6000;
+    const pruned = browserReassembler.pruneExpired();
+    expect(pruned.droppedChunkIds).toEqual(['c1', 'c2']);
+    expect(browserReassembler.getStats()).toEqual({ activeMessages: 0, bufferedBytes: 0 });
+
+    const strictBrowser = createBrowserChunkReassembler({ strictOrder: true });
+    const outOfOrder = strictBrowser.feed({
+      __scwcChunk: true,
+      v: 1,
+      chunkId: 'strict-1',
+      index: 1,
+      total: 2,
+      encoding: 'base64',
+      data: Buffer.from('1}', 'utf8').toString('base64'),
+    });
+    expect(outOfOrder.kind).toBe('error');
+    expect(strictBrowser.getStats()).toEqual({ activeMessages: 0, bufferedBytes: 0 });
+  });
+
+  it('does not double-chunk upstream ChunkFrame messages in bridge-core', async () => {
+    const original = { type: 'big', data: 'B'.repeat(1400) };
+    const preChunked = chunkMessageForHostToExtension(original, {
+      thresholdBytes: 1024,
+      rawChunkBytes: 900,
+    });
+    expect(preChunked.wasChunked).toBe(true);
+
+    const hostPlatform = getProbePlatform();
+    const pipeName =
+      hostPlatform === 'win32'
+        ? `\\\\.\\pipe\\scwc-unit-no-dbl-${process.pid}-${Date.now()}`
+        : path.join(os.tmpdir(), `scwc-unit-no-dbl-${process.pid}-${Date.now()}.sock`);
+
+    const server = net.createServer((socket) => {
+      for (const frame of preChunked.frames) {
+        socket.write(encodeNativeMessageFrame(frame));
+      }
+      socket.end();
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(pipeName, () => {
+        server.off('error', reject);
+        resolve();
+      });
+    });
+
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const outChunks: Buffer[] = [];
+    stdout.on('data', (d: Buffer) => outChunks.push(d));
+
+    try {
+      await runBridgeSession({
+        endpoint: pipeName,
+        stdin,
+        stdout,
+        chunkThresholdBytes: 1024,
+        rawChunkBytes: 900,
+        verifyEndpoint: async () => {
+          // Bypass platform check for unit test local pipe
+        },
+      });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      if (hostPlatform !== 'win32') {
+        await fs.rm(pipeName, { force: true });
+      }
+    }
+
+    const decoder = createFrameDecoder();
+    const wireFrames = decoder.push(Buffer.concat(outChunks));
+    const reassembler = createBrowserChunkReassembler();
+    let recovered: unknown;
+    for (const wf of wireFrames) {
+      const res = reassembler.feed(wf);
+      if (res.kind === 'message' && res.wasChunked) {
+        recovered = res.message;
+      }
+    }
+    expect(recovered).toEqual(original);
+  });
 });
 
 describe('Cross-platform IPC endpoint & manifest path boundaries', () => {
@@ -302,9 +485,26 @@ describe('Cross-platform IPC endpoint & manifest path boundaries', () => {
       tempDir: '/var/folders/xx/very-long-randomized-darwin-temp-directory-segment-here/T',
       appDirName: 'SCWC-Probe',
       socketFileName: 'nm.sock',
+      uid: 501,
     });
     expect(longHome.usedFallbackPath).toBe(true);
+    expect(longHome.endpoint).toContain('/scwc-501-');
     expect(Buffer.byteLength(longHome.endpoint, 'utf8')).toBeLessThanOrEqual(
+      MACOS_SUN_PATH_MAX_UTF8_BYTES,
+    );
+
+    const ultraLongTemp = resolveIpcEndpointPlan({
+      platform: 'darwin',
+      homeDir:
+        '/Users/extremely-long-macos-username-exceeding-sun-path-budget-for-application-support',
+      tempDir: `/var/folders/xx/${'b'.repeat(90)}/T`,
+      appDirName: 'SCWC-Probe',
+      socketFileName: 'nm.sock',
+      uid: 501,
+    });
+    expect(ultraLongTemp.usedFallbackPath).toBe(true);
+    expect(ultraLongTemp.endpoint.startsWith('/tmp/scwc-501-')).toBe(true);
+    expect(Buffer.byteLength(ultraLongTemp.endpoint, 'utf8')).toBeLessThanOrEqual(
       MACOS_SUN_PATH_MAX_UTF8_BYTES,
     );
 
@@ -335,10 +535,12 @@ describe('Cross-platform IPC endpoint & manifest path boundaries', () => {
     );
   });
 
-  it('reserves Linux platform branches with explicit UNSUPPORTED_PLATFORM errors (TODO(linux))', () => {
+  it('reserves Linux platform branches with explicit UNSUPPORTED_PLATFORM errors (TODO(linux))', async () => {
     for (const fn of [
       () => resolveIpcEndpointPlan({ platform: 'linux' }),
       () => resolveNativeMessagingTargets({ platform: 'linux' }),
+      () => resolveProbeRuntimeDir({ platform: 'linux' }),
+      () => resolveElectronBinaryCandidates('/repo', '/repo/projects/electron', 'linux'),
     ]) {
       try {
         fn();
@@ -348,6 +550,76 @@ describe('Cross-platform IPC endpoint & manifest path boundaries', () => {
         expect((error as ProbeProtocolError).code).toBe('UNSUPPORTED_PLATFORM');
       }
     }
+
+    await expect(prepareProbeBridgeLauncher({ platform: 'linux' })).rejects.toMatchObject({
+      code: 'UNSUPPORTED_PLATFORM',
+    });
+    await expect(prepareAutoProbePlatformArtifacts('/tmp', 'linux')).rejects.toMatchObject({
+      code: 'UNSUPPORTED_PLATFORM',
+    });
+  });
+
+  it('cleans and verifies macOS manifests, launcher script dir, and stale socket without residue', async () => {
+    const fakeHome = await fs.mkdtemp(path.join(os.tmpdir(), 'scwc-darwin-clean-'));
+    try {
+      const scope = { platform: 'darwin' as const, homeDir: fakeHome, uid: 501 };
+      const runtimeDir = resolveProbeRuntimeDir(scope);
+      await fs.mkdir(runtimeDir, { recursive: true });
+      const shPath = path.join(runtimeDir, 'scwc-probe-bridge.sh');
+      await fs.writeFile(shPath, '#!/bin/sh\n', 'utf8');
+
+      await registerProbeNativeHost({
+        ...scope,
+        hostExecutablePath: shPath,
+        extensionId: 'ckfmlbamjjjhggjfoooaeeiklabpofhk',
+      });
+
+      const before = await verifyProbeNativeHostClean(scope);
+      expect(before.clean).toBe(false);
+      expect(before.residualFiles.length).toBeGreaterThanOrEqual(4);
+
+      const after = await cleanupProbeNativeHost(scope);
+      expect(after.clean).toBe(true);
+      expect(after.residualFiles).toEqual([]);
+      expect(after.residualRegistryKeys).toEqual([]);
+    } finally {
+      await fs.rm(fakeHome, { recursive: true, force: true });
+    }
+  });
+
+  it('fails closed instead of reporting clean=true when Windows reg.exe encounters spawn/permission errors', async () => {
+    const fakeLocalAppData = await fs.mkdtemp(path.join(os.tmpdir(), 'scwc-win-reg-err-'));
+    try {
+      await expect(
+        verifyProbeNativeHostClean({
+          platform: 'win32',
+          localAppDataDir: fakeLocalAppData,
+          execCommand: async () => {
+            const err = new Error('Access denied') as NodeJS.ErrnoException;
+            err.code = 'EACCES';
+            throw err;
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'INTERNAL_ERROR' });
+
+      const cleanWhenNotFound = await verifyProbeNativeHostClean({
+        platform: 'win32',
+        localAppDataDir: fakeLocalAppData,
+        execCommand: async () => {
+          const err = Object.assign(new Error('Key not found'), { code: 1 });
+          throw err;
+        },
+      });
+      expect(cleanWhenNotFound.clean).toBe(true);
+    } finally {
+      await fs.rm(fakeLocalAppData, { recursive: true, force: true });
+    }
+  });
+
+  it('safely single-quote escapes POSIX shell paths', () => {
+    expect(escapePosixSingleQuoted("/Users/o'neil/$HOME/`id`")).toBe(
+      "'/Users/o'\\''neil/$HOME/`id`'",
+    );
   });
 
   it('derives deterministic 32-char a-p Chromium extension ID from RSA SPKI key', () => {

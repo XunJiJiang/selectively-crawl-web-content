@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import net from 'node:net';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import { ProbeProtocolError } from '../protocol.ts';
 import {
@@ -43,15 +44,94 @@ async function getCurrentWindowsUserSid(): Promise<string> {
   return match[1];
 }
 
+async function assertPosixDirectoryOwnedByCurrentUser(
+  directory: string,
+  expectedUid?: number,
+): Promise<void> {
+  const stat = await fs.lstat(directory);
+  if (stat.isSymbolicLink() || !stat.isDirectory()) {
+    throw new ProbeProtocolError(
+      'INTERNAL_ERROR',
+      `Refusing to use non-directory or symlink as IPC directory: ${directory}`,
+      { directory },
+    );
+  }
+  const currentUid =
+    expectedUid ?? (typeof process.getuid === 'function' ? process.getuid() : undefined);
+  if (currentUid !== undefined && stat.uid !== currentUid) {
+    throw new ProbeProtocolError(
+      'INTERNAL_ERROR',
+      `IPC directory ${directory} is owned by uid ${stat.uid}, expected current user uid ${currentUid}.`,
+      { directory, ownerUid: stat.uid, expectedUid: currentUid },
+    );
+  }
+}
+
+export async function verifyClientIpcEndpointSecurity(
+  endpoint: string,
+  platformOverride?: NodeJS.Platform,
+): Promise<void> {
+  const platform = getProbePlatform(platformOverride);
+  switch (platform) {
+    case 'win32':
+      // Production Windows bridge (native-bridge.c) enforces SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS
+      // plus GetSecurityInfo OWNER_SECURITY_INFORMATION == current user SID on the opened handle.
+      return;
+    case 'darwin': {
+      const dir = path.posix.dirname(endpoint);
+      await assertPosixDirectoryOwnedByCurrentUser(dir);
+      const dirStat = await fs.lstat(dir);
+      if ((dirStat.mode & 0o077) !== 0) {
+        throw new ProbeProtocolError(
+          'INTERNAL_ERROR',
+          `Refusing to connect to macOS UDS in permissive directory: ${dir}`,
+          { directory: dir, mode: dirStat.mode.toString(8) },
+        );
+      }
+      const sockStat = await fs.lstat(endpoint);
+      if (sockStat.isSymbolicLink() || !sockStat.isSocket()) {
+        throw new ProbeProtocolError(
+          'INTERNAL_ERROR',
+          `Refusing to connect to non-socket or symlink UDS path: ${endpoint}`,
+          { endpoint },
+        );
+      }
+      const currentUid = typeof process.getuid === 'function' ? process.getuid() : undefined;
+      if (currentUid !== undefined && sockStat.uid !== currentUid) {
+        throw new ProbeProtocolError(
+          'INTERNAL_ERROR',
+          `Refusing to connect to macOS UDS owned by uid ${sockStat.uid} (expected ${currentUid}).`,
+          { endpoint, ownerUid: sockStat.uid, expectedUid: currentUid },
+        );
+      }
+      if ((sockStat.mode & 0o077) !== 0) {
+        throw new ProbeProtocolError(
+          'INTERNAL_ERROR',
+          `Refusing to connect to macOS UDS with group/other permissions: ${endpoint}`,
+          { endpoint, mode: sockStat.mode.toString(8) },
+        );
+      }
+      return;
+    }
+    case 'linux': {
+      // TODO(linux): 在 Linux 实现中校验 UDS 目录与 socket 非符号链接、归属当前 uid 且无组/其他权限位。
+      throw new ProbeProtocolError(
+        'UNSUPPORTED_PLATFORM',
+        'Linux client IPC endpoint verification is reserved (TODO(linux)).',
+      );
+    }
+  }
+}
+
 export async function hardenDirectoryForCurrentUser(
   directory: string,
   platformOverride?: NodeJS.Platform,
 ): Promise<void> {
   const platform = getProbePlatform(platformOverride);
-  await fs.mkdir(directory, { recursive: true, mode: 0o700 });
 
   switch (platform) {
     case 'win32': {
+      await fs.mkdir(directory, { recursive: true, mode: 0o700 });
       const userSid = await getCurrentWindowsUserSid();
       await execFileAsync(
         'icacls',
@@ -61,11 +141,26 @@ export async function hardenDirectoryForCurrentUser(
       return;
     }
     case 'darwin': {
+      if (await pathExists(directory)) {
+        await assertPosixDirectoryOwnedByCurrentUser(directory);
+      } else {
+        await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+        await assertPosixDirectoryOwnedByCurrentUser(directory);
+      }
       await fs.chmod(directory, 0o700);
+      await assertPosixDirectoryOwnedByCurrentUser(directory);
+      const finalStat = await fs.lstat(directory);
+      if ((finalStat.mode & 0o077) !== 0) {
+        throw new ProbeProtocolError(
+          'INTERNAL_ERROR',
+          `Failed to restrict macOS IPC directory permissions to 0700: ${directory}`,
+          { directory, mode: finalStat.mode.toString(8) },
+        );
+      }
       return;
     }
     case 'linux': {
-      // TODO(linux): 在 Linux 实现中对目录执行 chmod 0o700 并校验归属 uid。
+      // TODO(linux): 在 Linux 实现中对目录执行 lstat 归属与非符号链接校验，并 chmod 0o700。
       throw new ProbeProtocolError(
         'UNSUPPORTED_PLATFORM',
         'Linux IPC directory hardening is reserved (TODO(linux)).',
@@ -162,6 +257,22 @@ export async function startSecureIpcServer(
 
       let staleSocketRemoved = false;
       if (await pathExists(plan.endpoint)) {
+        const existingStat = await fs.lstat(plan.endpoint);
+        if (existingStat.isSymbolicLink() || !existingStat.isSocket()) {
+          throw new ProbeProtocolError(
+            'INTERNAL_ERROR',
+            `Refusing to replace non-socket or symlink at macOS UDS path: ${plan.endpoint}`,
+            { endpoint: plan.endpoint },
+          );
+        }
+        const currentUid = typeof process.getuid === 'function' ? process.getuid() : undefined;
+        if (currentUid !== undefined && existingStat.uid !== currentUid) {
+          throw new ProbeProtocolError(
+            'INTERNAL_ERROR',
+            `Refusing to replace macOS UDS owned by uid ${existingStat.uid} at ${plan.endpoint}.`,
+            { endpoint: plan.endpoint, ownerUid: existingStat.uid, expectedUid: currentUid },
+          );
+        }
         if (await isEndpointAlive(plan.endpoint)) {
           throw new ProbeProtocolError(
             'INTERNAL_ERROR',
@@ -193,13 +304,18 @@ export async function startSecureIpcServer(
         });
       });
 
-      await new Promise<void>((resolve, reject) => {
-        server.once('error', reject);
-        server.listen(plan.endpoint, () => {
-          server.off('error', reject);
-          resolve();
+      const prevUmask = process.umask(0o077);
+      try {
+        await new Promise<void>((resolve, reject) => {
+          server.once('error', reject);
+          server.listen(plan.endpoint, () => {
+            server.off('error', reject);
+            resolve();
+          });
         });
-      });
+      } finally {
+        process.umask(prevUmask);
+      }
 
       await fs.chmod(plan.endpoint, 0o600);
 

@@ -96,6 +96,12 @@ export interface CspAndAssetCorsResult {
   readonly workbenchStrictCspBlocksEval: boolean;
   readonly pluginBalancedCspBlocksEval: boolean;
   readonly neverReturnedWildcardAcao: boolean;
+  readonly allAssetResponsesHaveVaryOrigin: boolean;
+  readonly allAllowedAssetResponsesHaveCorpCrossOrigin: boolean;
+  readonly methodNotAllowedHasVaryOrigin: boolean;
+  readonly sessionFetchPreflightMatrixPassed: boolean;
+  readonly opaqueSrcdocFrameRejected: boolean;
+  readonly spoofedInternalHeaderRejected: boolean;
   readonly crossOriginEsmLoaded: boolean;
   readonly crossOriginCssApplied: boolean;
   readonly crossOriginFontLoaded: boolean;
@@ -134,7 +140,7 @@ export interface FrameLifecycleEventRecord {
 
 export interface NavigationBlockRecord {
   readonly caseName: string;
-  readonly cspMode: 'strict-frame-src' | 'delegated-https-frame-src';
+  readonly cspMode: 'strict-frame-src' | 'delegated-https-frame-src' | 'nested-delegated-frame-src';
   readonly targetUrl: string;
   readonly interceptedBy: string | null;
   readonly externalOpenRequested: boolean;
@@ -170,7 +176,11 @@ export interface FrameGuardAndEpochResult {
   readonly webFrameMainFromIdNullAfterDomRemove: boolean;
   readonly oldEpochRejectedAfterReload: boolean;
   readonly newEpochAcceptedAfterReload: boolean;
+  readonly proactiveRevokeFiredOnDomRemove: boolean;
   readonly epochRejectedAfterDomRemove: boolean;
+  readonly fallbackLivenessRevokeOnSilentDomRemove: boolean;
+  readonly proactiveRevokeFiredOnMainFrameReload: boolean;
+  readonly duplicatePluginHostTabsIsolated: boolean;
   readonly fullTimeline: readonly FrameLifecycleEventRecord[];
   readonly notes: readonly string[];
 }

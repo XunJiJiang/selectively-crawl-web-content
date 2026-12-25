@@ -41,6 +41,7 @@ export interface ResolveIpcEndpointOptions {
   readonly userSeed?: string;
   readonly homeDir?: string;
   readonly tempDir?: string;
+  readonly uid?: number;
 }
 
 export interface WindowsAfUnixPlan {
@@ -167,9 +168,10 @@ export function resolveIpcEndpointPlan(options: ResolveIpcEndpointOptions = {}):
         };
       }
 
+      const uid = options.uid ?? (typeof process.getuid === 'function' ? process.getuid() : 0);
       const tempBase = (options.tempDir ?? os.tmpdir()).replace(/\/+$/, '');
-      const hash = shortHash(`${homeDir}:${options.instanceTag ?? 'default'}`);
-      const tempDirCandidate = path.posix.join(tempBase, `scwc-${hash.slice(0, 8)}`);
+      const hash = shortHash(`${uid}:${homeDir}:${options.instanceTag ?? 'default'}`);
+      const tempDirCandidate = path.posix.join(tempBase, `scwc-${uid}-${hash.slice(0, 8)}`);
       const tempSocketCandidate = path.posix.join(tempDirCandidate, 'nm.sock');
       if (Buffer.byteLength(tempSocketCandidate, 'utf8') <= MACOS_SUN_PATH_MAX_UTF8_BYTES) {
         return {
@@ -182,7 +184,7 @@ export function resolveIpcEndpointPlan(options: ResolveIpcEndpointOptions = {}):
         };
       }
 
-      const shortDir = `/tmp/scwc-${hash.slice(0, 8)}`;
+      const shortDir = `/tmp/scwc-${uid}-${hash.slice(0, 8)}`;
       const shortPath = `${shortDir}/nm.sock`;
       validateSunPathLength(shortPath, MACOS_SUN_PATH_MAX_UTF8_BYTES, 'darwin');
       return {
@@ -302,4 +304,84 @@ export function resolveWindowsProbeRuntimeDir(options?: {
     process.env.LOCALAPPDATA ??
     path.win32.join(options?.homeDir ?? os.homedir(), 'AppData', 'Local');
   return path.win32.join(localAppData, 'SCWC-Probe', 'native-messaging');
+}
+
+export function resolveProbeRuntimeDir(
+  options: ResolveIpcEndpointOptions & { readonly localAppDataDir?: string } = {},
+): string {
+  const platform = getProbePlatform(options.platform);
+  switch (platform) {
+    case 'win32':
+      return resolveWindowsProbeRuntimeDir({
+        ...(options.localAppDataDir === undefined
+          ? {}
+          : { localAppDataDir: options.localAppDataDir }),
+        ...(options.homeDir === undefined ? {} : { homeDir: options.homeDir }),
+      });
+    case 'darwin': {
+      const plan = resolveIpcEndpointPlan({ ...options, platform: 'darwin' });
+      if (plan.platform !== 'darwin') {
+        throw new ProbeProtocolError('INTERNAL_ERROR', 'Unexpected non-darwin IPC plan.');
+      }
+      return path.posix.join(plan.directory, 'native-messaging');
+    }
+    case 'linux': {
+      // TODO(linux): 在 Linux 实现中返回 $XDG_DATA_HOME/scwc-probe/native-messaging 或 ~/.local/share/scwc-probe/native-messaging。
+      throw new ProbeProtocolError(
+        'UNSUPPORTED_PLATFORM',
+        'Linux Native Messaging probe runtime directory is reserved (TODO(linux)).',
+        { platform: 'linux' },
+      );
+    }
+  }
+}
+
+export function resolveElectronBinaryCandidates(
+  repoRoot: string,
+  electronProjectDir: string,
+  platformOverride?: NodeJS.Platform,
+): readonly string[] {
+  const platform = getProbePlatform(platformOverride);
+  switch (platform) {
+    case 'win32':
+      return [
+        path.join(repoRoot, 'node_modules', 'electron', 'dist', 'electron.exe'),
+        path.join(electronProjectDir, 'node_modules', 'electron', 'dist', 'electron.exe'),
+      ];
+    case 'darwin':
+      return [
+        path.join(
+          repoRoot,
+          'node_modules',
+          'electron',
+          'dist',
+          'Electron.app',
+          'Contents',
+          'MacOS',
+          'Electron',
+        ),
+        path.join(
+          electronProjectDir,
+          'node_modules',
+          'electron',
+          'dist',
+          'Electron.app',
+          'Contents',
+          'MacOS',
+          'Electron',
+        ),
+      ];
+    case 'linux': {
+      // TODO(linux): 在 Linux 实现中解析 node_modules/electron/dist/electron。
+      throw new ProbeProtocolError(
+        'UNSUPPORTED_PLATFORM',
+        'Linux Electron binary resolution is reserved (TODO(linux)).',
+        { platform: 'linux' },
+      );
+    }
+  }
+}
+
+export function escapePosixSingleQuoted(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
 }

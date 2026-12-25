@@ -117,10 +117,17 @@ function storageOp(action, key, value) {
   return null;
 }
 
-async function mountPluginTab(tabId, pluginHost, frameEpoch, className = 'plugin-frame') {
+async function mountPluginTab(
+  tabId,
+  pluginHost,
+  frameEpoch,
+  className = 'plugin-frame',
+  pathname = '/',
+) {
   const expectedOrigin = `scwc-plugin://${pluginHost}`;
   const iframe = document.createElement('iframe');
   iframe.id = `iframe-${tabId}`;
+  iframe.name = `scwc-tab:${tabId}`;
   iframe.className = className;
 
   const readyPromise = new Promise((resolve, reject) => {
@@ -138,7 +145,7 @@ async function mountPluginTab(tabId, pluginHost, frameEpoch, className = 'plugin
     });
   });
 
-  iframe.src = `${expectedOrigin}/?tabId=${encodeURIComponent(tabId)}`;
+  iframe.src = `${expectedOrigin}${pathname}?tabId=${encodeURIComponent(tabId)}`;
   stageEl.appendChild(iframe);
 
   const readyInfo = await readyPromise;
@@ -307,7 +314,7 @@ async function triggerReloadAndRehandshake(tabId, nextFrameEpoch) {
   };
 }
 
-function removePluginIframe(tabId) {
+async function removePluginIframe(tabId, skipExplicitRevoke = false) {
   const session = activeSessions.get(tabId);
   if (!session) {
     return false;
@@ -315,6 +322,12 @@ function removePluginIframe(tabId) {
   session.port.close();
   session.iframe.remove();
   activeSessions.delete(tabId);
+  if (!skipExplicitRevoke && window.__probeBridge) {
+    await window.__probeBridge.invoke('probe:workbench-revoke-frame', {
+      tabId,
+      reason: 'workbench-dom-remove',
+    });
+  }
   return true;
 }
 

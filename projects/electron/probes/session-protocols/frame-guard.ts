@@ -203,22 +203,82 @@ export function createFrameGuardController(options: FrameGuardOptions): FrameGua
     return true;
   };
 
-  const findSubframeByPluginHost = (pluginHost: string): WebFrameMain | null => {
-    const queue: WebFrameMain[] = [...webContents.mainFrame.frames];
-    while (queue.length > 0) {
-      const candidate = queue.shift();
-      if (!candidate) {
-        continue;
+  const revokeAllActiveTabEpochs = (reason: string): number => {
+    let revokedCount = 0;
+    for (const [tabId, state] of authByTab.entries()) {
+      if (state.kind === 'active' && revokeTabEpochInternal(tabId, reason)) {
+        revokedCount += 1;
+      }
+    }
+    return revokedCount;
+  };
+
+  const resolveBoundHostForFrame = (
+    frame: WebFrameMain | null | undefined,
+  ): { readonly isNestedSubframe: boolean; readonly boundHost: string | null } => {
+    if (!frame) {
+      return { isNestedSubframe: false, boundHost: null };
+    }
+    let parent: WebFrameMain | null = null;
+    try {
+      parent = frame.isDestroyed() ? null : frame.parent;
+    } catch {
+      parent = null;
+    }
+
+    const isNestedSubframe = parent !== null && parent !== webContents.mainFrame;
+    const lookupSingleFrameHost = (target: WebFrameMain): string | null => {
+      const c = safeFrameCoords(target);
+      const k =
+        c.processId !== null && c.routingId !== null ? frameKey(c.processId, c.routingId) : null;
+      return (
+        (c.frameTreeNodeId !== null ? boundHostByTreeNode.get(c.frameTreeNodeId) : undefined) ??
+        (k ? boundHostByFrameKey.get(k) : undefined) ??
+        parsePluginHost(c.url)
+      );
+    };
+
+    if (!isNestedSubframe) {
+      return { isNestedSubframe: false, boundHost: lookupSingleFrameHost(frame) };
+    }
+
+    // For nested subframes inside a plugin iframe, walk up to the owning ancestor plugin frame
+    // so a nested iframe can NEVER bind to a different plugin host than its ancestor.
+    let cursor: WebFrameMain | null = parent;
+    let ancestorHost: string | null = null;
+    while (cursor && cursor !== webContents.mainFrame) {
+      const host = lookupSingleFrameHost(cursor);
+      if (host !== null) {
+        ancestorHost = host;
       }
       try {
-        if (!candidate.isDestroyed()) {
-          if (parsePluginHost(candidate.url) === pluginHost) {
-            return candidate;
-          }
-          queue.push(...candidate.frames);
+        cursor = cursor.isDestroyed() ? null : cursor.parent;
+      } catch {
+        cursor = null;
+      }
+    }
+    return { isNestedSubframe: true, boundHost: ancestorHost };
+  };
+
+  const findTopLevelPluginSubframe = (tabId: string, pluginHost: string): WebFrameMain | null => {
+    const expectedName = `scwc-tab:${tabId}`;
+    for (const candidate of webContents.mainFrame.frames) {
+      try {
+        if (candidate.isDestroyed()) {
+          continue;
+        }
+        if (parsePluginHost(candidate.url) !== pluginHost) {
+          continue;
+        }
+        if (candidate.name === expectedName) {
+          return candidate;
+        }
+        const parsed = new URL(candidate.url);
+        if (parsed.searchParams.get('tabId') === tabId) {
+          return candidate;
         }
       } catch {
-        // Ignore disposed frame during traversal
+        // Ignore disposed frame or malformed URL during traversal
       }
     }
     return null;
@@ -285,24 +345,33 @@ export function createFrameGuardController(options: FrameGuardOptions): FrameGua
       coords.processId !== null && coords.routingId !== null
         ? frameKey(coords.processId, coords.routingId)
         : null;
-    const boundHost =
-      (coords.frameTreeNodeId !== null
-        ? boundHostByTreeNode.get(coords.frameTreeNodeId)
-        : undefined) ??
-      (key ? boundHostByFrameKey.get(key) : undefined) ??
-      parsePluginHost(coords.url);
+    const { isNestedSubframe, boundHost } = resolveBoundHostForFrame(details.frame);
 
     let allowed = false;
-    let detail = 'blocked-subframe-escape';
+    let detail = isNestedSubframe ? 'blocked-nested-subframe-escape' : 'blocked-subframe-escape';
 
-    if (boundHost !== null) {
+    if (isNestedSubframe) {
+      // Nested subframe inside a plugin iframe MUST stay within its owning ancestor pluginHost.
+      allowed = boundHost !== null && targetHost === boundHost && allowedHostSet.has(boundHost);
+      detail = allowed
+        ? `allowed-nested-same-plugin-host(${boundHost})`
+        : `blocked-nested-subframe-escape(ancestor=${boundHost ?? 'none'},target=${details.url})`;
+      if (allowed && boundHost !== null) {
+        if (coords.frameTreeNodeId !== null) {
+          boundHostByTreeNode.set(coords.frameTreeNodeId, boundHost);
+        }
+        if (key) {
+          boundHostByFrameKey.set(key, boundHost);
+        }
+      }
+    } else if (boundHost !== null) {
       // Already bound to a specific plugin host: must stay on exact same <pluginHost>
       allowed = targetHost === boundHost && allowedHostSet.has(boundHost);
       detail = allowed
         ? `allowed-same-plugin-host(${boundHost})`
         : `blocked-subframe-escape(bound=${boundHost},target=${details.url})`;
     } else if (targetHost !== null && allowedHostSet.has(targetHost)) {
-      // Initial navigation of a freshly created plugin iframe into an allowed host
+      // Initial navigation of a freshly created top-level plugin iframe into an allowed host
       allowed = true;
       detail = `allowed-initial-plugin-host(${targetHost})`;
       if (coords.frameTreeNodeId !== null) {
@@ -354,22 +423,13 @@ export function createFrameGuardController(options: FrameGuardOptions): FrameGua
       return;
     }
 
-    const key =
-      coords.processId !== null && coords.routingId !== null
-        ? frameKey(coords.processId, coords.routingId)
-        : null;
-    const boundHost =
-      (coords.frameTreeNodeId !== null
-        ? boundHostByTreeNode.get(coords.frameTreeNodeId)
-        : undefined) ??
-      (key ? boundHostByFrameKey.get(key) : undefined) ??
-      parsePluginHost(coords.url);
+    const { isNestedSubframe, boundHost } = resolveBoundHostForFrame(details.frame);
     const targetHost = parsePluginHost(details.url);
 
     const allowed = boundHost !== null && targetHost === boundHost && allowedHostSet.has(boundHost);
     const detail = allowed
-      ? `allowed-same-host-redirect(${boundHost})`
-      : `blocked-subframe-redirect(bound=${boundHost ?? 'none'},target=${details.url})`;
+      ? `allowed-${isNestedSubframe ? 'nested-' : ''}same-host-redirect(${boundHost})`
+      : `blocked-${isNestedSubframe ? 'nested-' : ''}subframe-redirect(bound=${boundHost ?? 'none'},target=${details.url})`;
 
     pushEvent('will-redirect', details.url, false, coords.processId, coords.routingId, detail);
 
@@ -402,14 +462,26 @@ export function createFrameGuardController(options: FrameGuardOptions): FrameGua
       }
     }
 
-    const activeTabId =
-      (coords.frameTreeNodeId !== null ? tabIdByTreeNode.get(coords.frameTreeNodeId) : undefined) ??
-      tabIdByFrameKey.get(key);
     let detail = `status=${String(httpResponseCode)}`;
-    if (!isMainFrame && activeTabId) {
-      const revoked = revokeTabEpochInternal(activeTabId, 'did-frame-navigate');
-      if (revoked) {
-        detail += `;revoked-old-epoch(tab=${activeTabId})`;
+    if (isMainFrame) {
+      const revokedCount = revokeAllActiveTabEpochs('main-frame-did-navigate');
+      boundHostByTreeNode.clear();
+      boundHostByFrameKey.clear();
+      tabIdByTreeNode.clear();
+      tabIdByFrameKey.clear();
+      if (revokedCount > 0) {
+        detail += `;revoked-all-subframe-epochs(count=${String(revokedCount)})`;
+      }
+    } else {
+      const activeTabId =
+        (coords.frameTreeNodeId !== null
+          ? tabIdByTreeNode.get(coords.frameTreeNodeId)
+          : undefined) ?? tabIdByFrameKey.get(key);
+      if (activeTabId) {
+        const revoked = revokeTabEpochInternal(activeTabId, 'did-frame-navigate');
+        if (revoked) {
+          detail += `;revoked-old-epoch(tab=${activeTabId})`;
+        }
       }
     }
 
@@ -480,14 +552,38 @@ export function createFrameGuardController(options: FrameGuardOptions): FrameGua
     },
 
     bindSubframe(tabId: string, pluginHost: string, frameEpoch: number): TrackedFrameBinding {
-      const frame = findSubframeByPluginHost(pluginHost);
+      const frame = findTopLevelPluginSubframe(tabId, pluginHost);
       if (!frame) {
-        throw new Error(`Could not locate live WebFrameMain for plugin host ${pluginHost}`);
+        throw new Error(
+          `Could not locate live top-level WebFrameMain for tab ${tabId} (host ${pluginHost})`,
+        );
       }
       const processId = frame.processId;
       const routingId = frame.routingId;
       const frameTreeNodeId = frame.frameTreeNodeId;
       const key = frameKey(processId, routingId);
+
+      const existingOwnerTab = tabIdByTreeNode.get(frameTreeNodeId);
+      if (existingOwnerTab && existingOwnerTab !== tabId) {
+        const ownerState = authByTab.get(existingOwnerTab);
+        if (ownerState && ownerState.kind === 'active') {
+          throw new Error(
+            `FrameTreeNode ${String(frameTreeNodeId)} is already bound to active tab ${existingOwnerTab}`,
+          );
+        }
+      }
+
+      // Clean up any stale frame mapping previously held by this tabId before rebinding
+      const prevRef = frameRefByTab.get(tabId);
+      if (prevRef) {
+        const prevKey = frameKey(prevRef.processId, prevRef.routingId);
+        if (tabIdByFrameKey.get(prevKey) === tabId) {
+          tabIdByFrameKey.delete(prevKey);
+        }
+        if (tabIdByTreeNode.get(prevRef.frameTreeNodeId) === tabId) {
+          tabIdByTreeNode.delete(prevRef.frameTreeNodeId);
+        }
+      }
 
       boundHostByTreeNode.set(frameTreeNodeId, pluginHost);
       boundHostByFrameKey.set(key, pluginHost);
@@ -513,7 +609,19 @@ export function createFrameGuardController(options: FrameGuardOptions): FrameGua
     },
 
     revokeTabEpoch(tabId: string, reason: string): boolean {
-      return revokeTabEpochInternal(tabId, reason);
+      const revoked = revokeTabEpochInternal(tabId, reason);
+      if (revoked) {
+        const ref = frameRefByTab.get(tabId);
+        pushEvent(
+          'workbench-revoke-frame',
+          '',
+          false,
+          ref ? ref.processId : null,
+          ref ? ref.routingId : null,
+          `revoked-by-ipc(tab=${tabId},reason=${reason})`,
+        );
+      }
+      return revoked;
     },
 
     verifyAuth(tabId: string, frameEpoch: number) {

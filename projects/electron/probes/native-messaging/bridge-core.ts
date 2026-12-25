@@ -1,6 +1,7 @@
 import net from 'node:net';
 import type { Readable, Writable } from 'node:stream';
-import { chunkMessageForHostToExtension } from './chunking.ts';
+import { chunkMessageForHostToExtension, isChunkFrame } from './chunking.ts';
+import { verifyClientIpcEndpointSecurity } from './platform/ipc-endpoint.ts';
 import {
   DEFAULT_CHUNK_THRESHOLD_BYTES,
   DEFAULT_RAW_CHUNK_BYTES,
@@ -20,6 +21,7 @@ export interface RunBridgeOptions {
   readonly connectTimeoutMs?: number;
   readonly chunkThresholdBytes?: number;
   readonly rawChunkBytes?: number;
+  readonly verifyEndpoint?: (endpoint: string) => Promise<void>;
 }
 
 export interface BridgeExitSummary {
@@ -85,6 +87,8 @@ export async function runBridgeSession(options: RunBridgeOptions): Promise<Bridg
   let socket: net.Socket;
   try {
     // CRITICAL INVARIANT: Never spawn or wake the Electron desktop application when connect fails.
+    const verify = options.verifyEndpoint ?? verifyClientIpcEndpointSecurity;
+    await verify(options.endpoint);
     socket = await connectToIpcEndpoint(options.endpoint, connectTimeoutMs);
   } catch {
     const errFrame = encodeNativeMessageFrame(
@@ -124,6 +128,14 @@ export async function runBridgeSession(options: RunBridgeOptions): Promise<Bridg
     };
 
     const enqueueStdoutMessage = (message: unknown): void => {
+      if (isChunkFrame(message)) {
+        const frameBuf = encodeNativeMessageFrame(
+          message,
+          NATIVE_MESSAGING_MAX_HOST_TO_EXT_BYTES - 1,
+        );
+        writeQueue = writeQueue.then(() => writeAndFlush(options.stdout, frameBuf));
+        return;
+      }
       const chunked = chunkMessageForHostToExtension(message, {
         thresholdBytes: chunkThresholdBytes,
         rawChunkBytes,

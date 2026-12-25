@@ -112,37 +112,44 @@ async function runSecurityAndAssetSelfTest() {
     });
     const rawText = await preflightRes.text();
     customHeaderFetchExactAcao = preflightRes.headers.get('access-control-allow-origin');
+    const preflightVary = (preflightRes.headers.get('vary') ?? '').toLowerCase();
+    const preflightCorp = preflightRes.headers.get('cross-origin-resource-policy');
     if (preflightRes.ok) {
       const preflightJson = JSON.parse(rawText);
       customHeaderFetchSucceeded =
         preflightRes.status === 200 &&
         preflightJson.ok === true &&
         preflightJson.receivedProbeHeader === '1' &&
-        customHeaderFetchExactAcao === window.location.origin;
+        customHeaderFetchExactAcao === window.location.origin &&
+        preflightVary.includes('origin') &&
+        preflightCorp === 'cross-origin';
     }
   } catch {
     customHeaderFetchSucceeded = false;
   }
 
-  // 2. Explicit OPTIONS preflight verification against scwc-asset:// handler
+  // 2. Renderer OPTIONS reachability check against scwc-asset:// handler.
+  // Note: Blink forbids renderer JS from manually setting `Access-Control-Request-*`
+  // (Forbidden Request Headers are silently dropped); full preflight header/method
+  // allowlist & rejection assertions are exercised via main-process `session.fetch`.
   let explicitOptionsPreflightHandlerPassed = false;
   try {
     const optRes = await fetch('scwc-asset://shared/preflight-data.json', {
       method: 'OPTIONS',
       mode: 'cors',
-      headers: {
-        'Access-Control-Request-Method': 'GET',
-        'Access-Control-Request-Headers': 'X-Probe',
-      },
     });
     const optAcao = optRes.headers.get('access-control-allow-origin');
     const optAllowHeaders = (
       optRes.headers.get('access-control-allow-headers') ?? ''
     ).toLowerCase();
+    const optVary = (optRes.headers.get('vary') ?? '').toLowerCase();
+    const optCorp = optRes.headers.get('cross-origin-resource-policy');
     explicitOptionsPreflightHandlerPassed =
       optRes.status === 204 &&
       optAcao === window.location.origin &&
-      optAllowHeaders.includes('x-probe');
+      optAllowHeaders.includes('x-probe') &&
+      optVary.includes('origin') &&
+      optCorp === 'cross-origin';
   } catch {
     explicitOptionsPreflightHandlerPassed = false;
   }
@@ -394,6 +401,24 @@ window.addEventListener('message', (event) => {
           setTimeout(() => {
             window.location.reload();
           }, 0);
+          break;
+        }
+        case 'spawnNestedIframe': {
+          const targetUrl = String(req.payload.url);
+          const nested = document.createElement('iframe');
+          nested.src = targetUrl;
+          nested.style.width = '120px';
+          nested.style.height = '60px';
+          document.body.appendChild(nested);
+          reply(true, { spawned: targetUrl, docInstanceId });
+          break;
+        }
+        case 'spawnOpaqueSrcdocIframe': {
+          const nested = document.createElement('iframe');
+          nested.setAttribute('sandbox', 'allow-scripts');
+          nested.srcdoc = '<!doctype html><body>opaque-srcdoc-probe</body>';
+          document.body.appendChild(nested);
+          reply(true, { spawned: 'about:srcdoc', docInstanceId });
           break;
         }
         default: {

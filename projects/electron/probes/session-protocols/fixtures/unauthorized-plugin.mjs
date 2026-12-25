@@ -28,9 +28,9 @@ async function attemptFetch(method, headers) {
 async function run() {
   const simpleFetch = await attemptFetch('GET', {});
   const customHeaderFetch = await attemptFetch('GET', { 'X-Probe': '1' });
-  const optionsFetch = await attemptFetch('OPTIONS', {
-    'Access-Control-Request-Method': 'GET',
-    'Access-Control-Request-Headers': 'X-Probe',
+  const optionsFetch = await attemptFetch('OPTIONS', {});
+  const spoofedInternalHeaderFetch = await attemptFetch('GET', {
+    'X-SCWC-Verified-Origin': EXPECTED_WORKBENCH_ORIGIN,
   });
 
   window.parent.postMessage(
@@ -42,6 +42,7 @@ async function run() {
         simpleFetch,
         customHeaderFetch,
         optionsFetch,
+        spoofedInternalHeaderFetch,
       },
     },
     EXPECTED_WORKBENCH_ORIGIN,

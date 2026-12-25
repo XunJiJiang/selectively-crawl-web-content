@@ -31,7 +31,11 @@ export function isChunkFrame(value) {
 
 export function createBrowserChunkReassembler(options = {}) {
   const maxTotalBytes = options.maxTotalBytes ?? 32 * 1024 * 1024;
+  const maxConcurrentMessages = options.maxConcurrentMessages ?? 32;
   const maxChunksPerMessage = options.maxChunksPerMessage ?? 256;
+  const ttlMs = options.ttlMs ?? 30_000;
+  const strictOrder = options.strictOrder ?? false;
+  const now = options.now ?? (() => Date.now());
   const decoder = new TextDecoder('utf-8', { fatal: true });
   const pending = new Map();
   let bufferedBytes = 0;
@@ -39,14 +43,43 @@ export function createBrowserChunkReassembler(options = {}) {
   function drop(chunkId) {
     const entry = pending.get(chunkId);
     if (!entry) {
-      return;
+      return 0;
     }
     pending.delete(chunkId);
     bufferedBytes -= entry.bytes;
+    return entry.bytes;
+  }
+
+  function pruneExpired() {
+    const current = now();
+    const droppedChunkIds = [];
+    let freedBytes = 0;
+    for (const [chunkId, entry] of pending.entries()) {
+      if (current - entry.updatedAt > ttlMs) {
+        droppedChunkIds.push(chunkId);
+        freedBytes += drop(chunkId);
+      }
+    }
+    return { droppedChunkIds, freedBytes };
   }
 
   return {
     feed(frame) {
+      pruneExpired();
+
+      if (
+        typeof frame === 'object' &&
+        frame !== null &&
+        '__scwcChunk' in frame &&
+        frame.__scwcChunk === true &&
+        !isChunkFrame(frame)
+      ) {
+        return {
+          kind: 'error',
+          error: { code: 'CHUNK_PROTOCOL_ERROR', message: 'Malformed chunk frame envelope' },
+        };
+      }
+
       if (!isChunkFrame(frame)) {
         return { kind: 'message', message: frame, wasChunked: false, chunkCount: 1 };
       }
@@ -56,33 +89,70 @@ export function createBrowserChunkReassembler(options = {}) {
         drop(chunkId);
         return {
           kind: 'error',
+          chunkId,
           error: { code: 'CHUNK_PROTOCOL_ERROR', message: 'Invalid chunk bounds' },
         };
       }
 
       const partBytes = decodeBase64Bytes(data);
-      if (partBytes === null) {
+      if (partBytes === null || partBytes.byteLength === 0) {
         drop(chunkId);
         return {
           kind: 'error',
-          error: { code: 'CHUNK_PROTOCOL_ERROR', message: 'Invalid base64 chunk payload' },
+          chunkId,
+          error: {
+            code: 'CHUNK_PROTOCOL_ERROR',
+            message:
+              partBytes === null ? 'Invalid base64 chunk payload' : 'Chunk payload cannot be empty',
+          },
         };
       }
 
       let entry = pending.get(chunkId);
       if (!entry) {
+        if (pending.size >= maxConcurrentMessages) {
+          return {
+            kind: 'error',
+            chunkId,
+            error: {
+              code: 'CHUNK_PROTOCOL_ERROR',
+              message: `Concurrent incomplete chunk assemblies reached limit ${maxConcurrentMessages}`,
+            },
+          };
+        }
         entry = {
           total,
           parts: new Array(total),
           received: 0,
+          nextExpectedIndex: 0,
           bytes: 0,
+          updatedAt: now(),
         };
         pending.set(chunkId, entry);
-      } else if (entry.total !== total || entry.parts[index] !== undefined) {
+      } else if (entry.total !== total) {
         drop(chunkId);
         return {
           kind: 'error',
-          error: { code: 'CHUNK_PROTOCOL_ERROR', message: 'Conflicting or duplicate chunk' },
+          chunkId,
+          error: { code: 'CHUNK_PROTOCOL_ERROR', message: 'Conflicting chunk total' },
+        };
+      }
+
+      if (strictOrder && index !== entry.nextExpectedIndex) {
+        drop(chunkId);
+        return {
+          kind: 'error',
+          chunkId,
+          error: { code: 'CHUNK_PROTOCOL_ERROR', message: 'Out-of-order chunk' },
+        };
+      }
+
+      if (entry.parts[index] !== undefined) {
+        drop(chunkId);
+        return {
+          kind: 'error',
+          chunkId,
+          error: { code: 'CHUNK_PROTOCOL_ERROR', message: 'Duplicate chunk index' },
         };
       }
 
@@ -90,13 +160,16 @@ export function createBrowserChunkReassembler(options = {}) {
         drop(chunkId);
         return {
           kind: 'error',
+          chunkId,
           error: { code: 'CHUNK_PROTOCOL_ERROR', message: 'Reassembly memory budget exceeded' },
         };
       }
 
       entry.parts[index] = partBytes;
       entry.received += 1;
+      entry.nextExpectedIndex = index + 1;
       entry.bytes += partBytes.byteLength;
+      entry.updatedAt = now();
       bufferedBytes += partBytes.byteLength;
 
       if (entry.received < entry.total) {
@@ -125,6 +198,7 @@ export function createBrowserChunkReassembler(options = {}) {
       } catch (error) {
         return {
           kind: 'error',
+          chunkId,
           error: {
             code: 'CHUNK_PROTOCOL_ERROR',
             message: `Reassembled payload parse error: ${error instanceof Error ? error.message : String(error)}`,
@@ -133,9 +207,18 @@ export function createBrowserChunkReassembler(options = {}) {
       }
     },
 
+    pruneExpired,
+
     handleDisconnect() {
+      const droppedChunkIds = Array.from(pending.keys());
+      const freedBytes = bufferedBytes;
       pending.clear();
       bufferedBytes = 0;
+      return { droppedChunkIds, freedBytes };
+    },
+
+    getStats() {
+      return { activeMessages: pending.size, bufferedBytes };
     },
   };
 }
